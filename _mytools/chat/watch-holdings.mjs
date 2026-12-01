@@ -1,0 +1,150 @@
+#!/usr/bin/env node
+// 持仓盯盘：按固定格式输出盘中快照或收盘小结。
+//
+// 用法：
+//   node watch-holdings.mjs            盘中：大盘、涨前四、跌前四、特殊关注
+//   node watch-holdings.mjs --summary  收盘：全部持仓当日表现与浮盈
+//   node watch-holdings.mjs --force    跳过「与上次相同就不输出」的判断
+//
+// 数据源：东财批量行情，持仓来自 dsh-ths-holdings 的快照文件。
+
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+const SUMMARY = process.argv.includes('--summary')
+const FORCE = process.argv.includes('--force')
+
+/** 需要单独点名关注的标的（代码）。 */
+const SPECIAL = new Set(['600941'])
+/** 大盘指数：secid → 简称。 */
+const INDEXES = [
+  ['1.000001', '上证'],
+  ['0.399001', '深成'],
+  ['0.399006', '创业板'],
+]
+const TOP_N = 4
+
+const dshHome = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
+
+function positionsPath() {
+  const loc = join(dshHome, 'ths-holdings.location.json')
+  if (existsSync(loc)) {
+    const parsed = JSON.parse(readFileSync(loc, 'utf8'))
+    if (parsed.positionsFile) return parsed.positionsFile
+  }
+  return join(dshHome, 'temp-space', 'holdings', 'positions.json')
+}
+
+function secid(code) {
+  return /^(6|5|9)/.test(code) ? `1.${code}` : `0.${code}`
+}
+
+function decimals(code) {
+  return /^(5|15|16|50|51|56|58)/.test(code) ? 3 : 2
+}
+
+function sign(value, digits = 2) {
+  const text = value.toFixed(digits)
+  return value > 0 ? `+${text}` : text
+}
+
+const file = positionsPath()
+if (!existsSync(file)) {
+  console.error(`持仓文件不存在：${file}`)
+  process.exit(1)
+}
+const snapshot = JSON.parse(readFileSync(file, 'utf8'))
+const positions = (snapshot.positions ?? []).filter((p) => p.code && p.qty > 0)
+
+const url =
+  'http://push2.eastmoney.com/api/qt/ulist.np/get?secids=' +
+  [...positions.map((p) => secid(p.code)), ...INDEXES.map((i) => i[0])].join(',') +
+  '&fields=f2,f3,f12,f14,f18&fltt=1'
+const resp = await fetch(url, { headers: { Referer: 'http://quote.eastmoney.com/' } })
+if (!resp.ok) throw new Error(`行情接口 ${resp.status}`)
+const data = (await resp.json()).data
+const byCode = new Map((data?.diff ?? []).map((d) => [String(d.f12), d]))
+
+const rows = []
+for (const p of positions) {
+  const d = byCode.get(p.code)
+  if (!d || !Number.isFinite(d.f2)) continue
+  const price = d.f2 / 10 ** decimals(p.code)
+  const unit = 10 ** decimals(p.code)
+  rows.push({
+    code: p.code,
+    name: p.name ?? p.code,
+    price,
+    chgPct: Number(d.f3) / 100,
+    prevClose: Number.isFinite(d.f18) ? d.f18 / unit : price,
+    cost: Number(p.cost) || 0,
+    qty: p.qty,
+  })
+}
+
+const indexes = INDEXES.map(([id, label]) => {
+  const d = byCode.get(id.split('.')[1])
+  return { label, chgPct: d && Number.isFinite(d.f3) ? Number(d.f3) / 100 : null }
+}).filter((i) => i.chgPct !== null)
+
+const totalValue = rows.reduce((s, r) => s + r.price * r.qty, 0)
+const totalPnl = rows.reduce((s, r) => s + (r.price - r.cost) * r.qty, 0)
+const todayPnl = rows.reduce((s, r) => s + (r.price - r.prevClose) * r.qty, 0)
+
+function yuan(value) {
+  const rounded = Math.round(value)
+  const text = Math.abs(rounded).toLocaleString('zh-CN')
+  return `${rounded < 0 ? '-' : '+'}${text} 元`
+}
+
+if (SUMMARY) {
+  const sorted = [...rows].sort((a, b) => a.chgPct - b.chgPct)
+  const lines = [
+    `收盘｜今日 ${yuan(todayPnl)}，持仓 ${(totalValue / 10000).toFixed(2)}万，浮盈 ${(totalPnl / 10000).toFixed(2)}万`,
+  ]
+  const down = sorted.filter((r) => r.chgPct < 0)
+  const up = sorted.filter((r) => r.chgPct > 0).reverse()
+  if (down.length) lines.push('跌 ' + down.map((r) => `${r.name} ${sign(r.chgPct)}%`).join('，'))
+  if (up.length) lines.push('涨 ' + up.map((r) => `${r.name} ${sign(r.chgPct)}%`).join('，'))
+  console.log(lines.join('\n'))
+  process.exit(0)
+}
+
+const sorted = [...rows].sort((a, b) => b.chgPct - a.chgPct)
+const best = sorted.slice(0, TOP_N)
+const worst = sorted.slice(-TOP_N).reverse()
+
+const lines = []
+lines.push(`今日 ${yuan(todayPnl)}`)
+if (best.length) {
+  lines.push('涨 ' + best.map((r) => `${r.name} ${sign(r.chgPct)}%`).join(' '))
+}
+if (worst.length) {
+  lines.push('跌 ' + worst.map((r) => `${r.name} ${sign(r.chgPct)}%`).join(' '))
+}
+if (indexes.length) {
+  lines.push('大盘 ' + indexes.map((i) => `${i.label} ${sign(i.chgPct)}%`).join(' '))
+}
+
+const watch = rows.filter((r) => SPECIAL.has(r.code) || Math.abs(r.chgPct) >= 3)
+for (const r of watch) {
+  const pnl = ((r.price / r.cost - 1) * 100).toFixed(1)
+  lines.push(`关注 ${r.name} ${r.price} ${sign(r.chgPct)}% 浮盈 ${pnl}%`)
+}
+
+// 与上次输出比对，没变化就不重复推
+const stateFile = join(dshHome, 'chat-watch-state.json')
+const body = lines.join('\n')
+if (!FORCE && existsSync(stateFile)) {
+  try {
+    const prev = JSON.parse(readFileSync(stateFile, 'utf8'))
+    if (prev.body === body) process.exit(0)
+  } catch (error) {
+    // 状态文件损坏：照常输出
+  }
+}
+
+const clock = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+console.log(`${clock}\n${body}`)
+writeFileSync(stateFile, JSON.stringify({ body, at: new Date().toISOString() }), 'utf8')

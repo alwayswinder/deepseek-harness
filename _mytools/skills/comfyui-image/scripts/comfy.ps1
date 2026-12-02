@@ -6,6 +6,10 @@ Generate images through a local ComfyUI server (txt2img or img2img).
 Submits an API-format workflow to ComfyUI's /prompt endpoint, waits for the job
 to finish, then copies the output images to OutDir and prints a JSON result.
 
+The default workflow includes a high-resolution fix pass: the first latent is
+upscaled 1.5x and re-sampled at low denoise for finer detail. Pass -NoHires for
+the old single-pass behavior. -Upscale adds a final ESRGAN-style 2x pass.
+
 The script starts ComfyUI itself when the server is not answering, so a caller
 only needs to supply a prompt. Server startup is skipped with -NoStart.
 
@@ -25,8 +29,8 @@ param(
 
     [string]$Negative = '',
 
-    # Preset name (realistic | anime) or an exact checkpoint filename.
-    [string]$Model = 'anime',
+    # Preset name (realistic | anime | illustrious | juggernaut) or an exact checkpoint filename.
+    [string]$Model = 'illustrious',
 
     [ValidateSet('txt2img', 'img2img')]
     [string]$Mode = 'txt2img',
@@ -44,6 +48,24 @@ param(
     [string]$RefImage = '',
     [double]$Denoise = 0.6,
 
+    # High-resolution fix: re-sample an upscaled latent. On by default.
+    [switch]$NoHires,
+    [double]$HiresScale = 1.5,
+    [double]$HiresDenoise = 0.38,
+
+    # Face/detail repair through Impact Pack's FaceDetailer (needs face_yolov8m.onnx).
+    [switch]$FaceFix,
+    [double]$FaceDenoise = 0.4,
+    [double]$FaceGuideSize = 512,
+
+    # LoRA from ComfyUI/models/loras: bare filename or an absolute path to copy there.
+    [string]$Lora = '',
+    [double]$LoraStrength = 0.8,
+
+    # Final upscale with an ESRGAN-style model; output is 2x the base size.
+    [switch]$Upscale,
+    [string]$UpscaleModel = '4x-UltraSharp.pth',
+
     # Defaults to <TMP>\<yyyy-MM-dd>\comfy-out.
     [string]$OutDir = '',
 
@@ -52,7 +74,7 @@ param(
 
     [int]$Port = 8188,
     [switch]$NoStart,
-    [int]$TimeoutSec = 600
+    [int]$TimeoutSec = 900
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,25 +92,49 @@ $outputDir = Join-Path $ComfyHome 'ComfyUI\output'
 
 # ---- model presets ---------------------------------------------------------
 $presets = @{
-    realistic = @{
-        Ckpt    = 'realistic_vision_v6_fp16.safetensors'
-        Width   = 512
-        Height  = 768
-        Steps   = 28
-        Cfg     = 6.5
-        Sampler = 'dpmpp_2m'
-        Sched   = 'karras'
-        Family  = 'sd15'
+    realistic   = @{
+        Ckpt     = 'realistic_vision_v6_fp16.safetensors'
+        Width    = 512
+        Height   = 768
+        Steps    = 28
+        Cfg      = 6.5
+        Sampler  = 'dpmpp_2m'
+        Sched    = 'karras'
+        Family   = 'sd15'
+        Negative = 'blurry, low quality, watermark, text, deformed, extra fingers, bad anatomy, extra limbs, fused fingers, mutated hands'
     }
-    anime     = @{
-        Ckpt    = 'animagine_xl_4.safetensors'
-        Width   = 832
-        Height  = 1216
-        Steps   = 28
-        Cfg     = 5.0
-        Sampler = 'euler_ancestral'
-        Sched   = 'normal'
-        Family  = 'sdxl'
+    anime       = @{
+        Ckpt     = 'animagine_xl_4.safetensors'
+        Width    = 832
+        Height   = 1216
+        Steps    = 28
+        Cfg      = 5.5
+        Sampler  = 'dpmpp_2m'
+        Sched    = 'karras'
+        Family   = 'sdxl'
+        Negative = 'lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry'
+    }
+    illustrious = @{
+        Ckpt     = 'waiIllustriousSDXL_v170.safetensors'
+        Width    = 832
+        Height   = 1216
+        Steps    = 24
+        Cfg      = 5.0
+        Sampler  = 'dpmpp_2m'
+        Sched    = 'karras'
+        Family   = 'sdxl'
+        Negative = 'bad quality, worst quality, low quality, lowres, bad anatomy, bad hands, text, watermark, signature, username, blurry, jpeg artifacts'
+    }
+    juggernaut  = @{
+        Ckpt     = 'Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors'
+        Width    = 1024
+        Height   = 1024
+        Steps    = 32
+        Cfg      = 6.0
+        Sampler  = 'dpmpp_2m'
+        Sched    = 'karras'
+        Family   = 'sdxl'
+        Negative = 'blurry, low quality, watermark, text, deformed, extra fingers, bad anatomy, extra limbs'
     }
 }
 
@@ -98,7 +144,7 @@ if ($presets.ContainsKey($Model)) {
 } else {
     $ckpt = $Model
     # Unknown checkpoint: assume SDXL sizing, the safer choice for modern models.
-    $p = $presets['anime']
+    $p = $presets['anime'].Clone()
     $p.Ckpt = $ckpt
 }
 
@@ -106,6 +152,7 @@ if ($Width -le 0) { $Width = $p.Width }
 if ($Height -le 0) { $Height = $p.Height }
 if ($Steps -le 0) { $Steps = $p.Steps }
 if ($Cfg -le 0) { $Cfg = $p.Cfg }
+if ([string]::IsNullOrWhiteSpace($Negative)) { $Negative = $p.Negative }
 if ($Seed -lt 0) { $Seed = Get-Random -Minimum 0 -Maximum 2147483647 }
 
 $available = Get-ChildItem -LiteralPath (Join-Path $ComfyHome 'ComfyUI\models\checkpoints') -Filter '*.safetensors' -ErrorAction SilentlyContinue |
@@ -142,6 +189,9 @@ if (-not (Test-ComfyAlive)) {
 }
 
 # ---- build the workflow ----------------------------------------------------
+$sampler = $p.Sampler
+$sched = $p.Sched
+
 $workflow = @{
     '4' = @{ class_type = 'CheckpointLoaderSimple'; inputs = @{ ckpt_name = $ckpt } }
     '6' = @{ class_type = 'CLIPTextEncode'; inputs = @{ text = $Prompt; clip = @('4', 1) } }
@@ -150,8 +200,8 @@ $workflow = @{
             seed         = $Seed
             steps        = $Steps
             cfg          = $Cfg
-            sampler_name = $p.Sampler
-            scheduler    = $p.Sched
+            sampler_name = $sampler
+            scheduler    = $sched
             denoise      = 1.0
             model        = @('4', 0)
             positive     = @('6', 0)
@@ -159,8 +209,6 @@ $workflow = @{
             latent_image = $null
         }
     }
-    '8' = @{ class_type = 'VAEDecode'; inputs = @{ samples = @('3', 0); vae = @('4', 2) } }
-    '9' = @{ class_type = 'SaveImage'; inputs = @{ filename_prefix = 'dsh_comfy'; images = @('8', 0) } }
 }
 
 if ($Mode -eq 'txt2img') {
@@ -188,6 +236,146 @@ if ($Mode -eq 'txt2img') {
     $workflow['12'] = @{ class_type = 'VAEEncode'; inputs = @{ pixels = @('11', 0); vae = @('4', 2) } }
     $workflow['3'].inputs.latent_image = @('12', 0)
     $workflow['3'].inputs.denoise = $Denoise
+}
+
+$lastNode = '3'
+
+# High-resolution fix: decode, upscale in pixel space, re-encode, re-sample.
+# Latent-space upscaling leaves stripe artifacts on SDXL, so this goes through VAE.
+if (-not $NoHires) {
+    $hiresSeed = ($Seed + 1) % 2147483647
+    $hiresSteps = [Math]::Max(12, [int][Math]::Round($Steps * 0.6))
+    $workflow['17'] = @{ class_type = 'VAEDecode'; inputs = @{ samples = @($lastNode, 0); vae = @('4', 2) } }
+    $workflow['18'] = @{ class_type = 'ImageScale'; inputs = @{
+            image          = @('17', 0)
+            upscale_method = 'lanczos'
+            width          = [int]($Width * $HiresScale)
+            height         = [int]($Height * $HiresScale)
+            crop           = 'disabled'
+        }
+    }
+    $workflow['19'] = @{ class_type = 'VAEEncode'; inputs = @{ pixels = @('18', 0); vae = @('4', 2) } }
+    $workflow['22'] = @{ class_type = 'KSampler'; inputs = @{
+            seed         = $hiresSeed
+            steps        = $hiresSteps
+            cfg          = $Cfg
+            sampler_name = $sampler
+            scheduler    = $sched
+            denoise      = $HiresDenoise
+            model        = @('4', 0)
+            positive     = @('6', 0)
+            negative     = @('7', 0)
+            latent_image = @('19', 0)
+        }
+    }
+    $lastNode = '22'
+}
+
+$workflow['23'] = @{ class_type = 'VAEDecode'; inputs = @{ samples = @($lastNode, 0); vae = @('4', 2) } }
+$imageNode = '23'
+
+# Face repair: detect faces with an ONNX YOLO model, crop, re-sample, paste back.
+if ($FaceFix) {
+    $onnxDir = Join-Path $ComfyHome 'ComfyUI\models\onnx'
+    if (-not (Test-Path -LiteralPath (Join-Path $onnxDir 'face_yolov8m.onnx'))) {
+        throw "Face detector 'face_yolov8m.onnx' not found in $onnxDir. Export one with ultralytics or see SKILL.md."
+    }
+    $workflow['20'] = @{ class_type = 'ONNXDetectorProvider'; inputs = @{ model_name = 'face_yolov8m.onnx' } }
+    $workflow['21'] = @{ class_type = 'FaceDetailer'; inputs = @{
+            image                      = @($imageNode, 0)
+            model                      = @('4', 0)
+            clip                       = @('4', 1)
+            vae                        = @('4', 2)
+            guide_size                 = $FaceGuideSize
+            guide_size_for             = $true
+            max_size                   = 1024
+            seed                       = $Seed
+            steps                      = [Math]::Max(16, [int][Math]::Round($Steps * 0.7))
+            cfg                        = $Cfg
+            sampler_name               = $sampler
+            scheduler                  = $sched
+            positive                   = @('6', 0)
+            negative                   = @('7', 0)
+            denoise                    = $FaceDenoise
+            feather                    = 5
+            noise_mask                 = $true
+            force_inpaint              = $false
+            bbox_threshold             = 0.5
+            bbox_dilation              = 10
+            bbox_crop_factor           = 3.0
+            sam_detection_hint         = 'center-1'
+            sam_dilation               = 0
+            sam_threshold              = 0.93
+            sam_bbox_expansion         = 0
+            sam_mask_hint_threshold    = 0.7
+            sam_mask_hint_use_negative = 'False'
+            drop_size                  = 10
+            bbox_detector              = @('20', 0)
+            wildcard                   = ''
+            cycle                      = 1
+        }
+    }
+    $imageNode = '21'
+}
+
+$outW = if (-not $NoHires) { [int]($Width * $HiresScale) } else { $Width }
+$outH = if (-not $NoHires) { [int]($Height * $HiresScale) } else { $Height }
+
+if ($Upscale) {
+    $upscaleDir = Join-Path $ComfyHome 'ComfyUI\models\upscale_models'
+    if (-not (Test-Path -LiteralPath (Join-Path $upscaleDir $UpscaleModel))) {
+        throw "Upscale model '$UpscaleModel' not found in $upscaleDir. Download one into that folder first."
+    }
+    $targetW = $Width * 2
+    $targetH = $Height * 2
+    # Ids 15-17 must stay clear of the hires nodes above (17 is its VAEDecode);
+    # reusing them would rewire the hires upscale into a cycle.
+    $workflow['24'] = @{ class_type = 'UpscaleModelLoader'; inputs = @{ model_name = $UpscaleModel } }
+    $workflow['25'] = @{ class_type = 'ImageUpscaleWithModel'; inputs = @{
+            upscale_model = @('24', 0)
+            image         = @($imageNode, 0)
+        }
+    }
+    $workflow['26'] = @{ class_type = 'ImageScale'; inputs = @{
+            image          = @('25', 0)
+            upscale_method = 'lanczos'
+            width          = $targetW
+            height         = $targetH
+            crop           = 'disabled'
+        }
+    }
+    $imageNode = '26'
+    $outW = $targetW
+    $outH = $targetH
+}
+
+$workflow['9'] = @{ class_type = 'SaveImage'; inputs = @{ filename_prefix = 'dsh_comfy'; images = @($imageNode, 0) } }
+
+# Optional LoRA: insert a LoraLoader between the checkpoint and everything else.
+if (-not [string]::IsNullOrWhiteSpace($Lora)) {
+    $loraDir = Join-Path $ComfyHome 'ComfyUI\models\loras'
+    $loraName = $Lora
+    if ([System.IO.Path]::IsPathRooted($Lora)) {
+        if (-not (Test-Path -LiteralPath $Lora)) { throw "lora not found: $Lora" }
+        $loraName = Split-Path -Leaf $Lora
+        Copy-Item -LiteralPath $Lora -Destination (Join-Path $loraDir $loraName) -Force
+    } elseif (-not (Test-Path -LiteralPath (Join-Path $loraDir $Lora))) {
+        throw "lora '$Lora' is not in $loraDir and is not an absolute path."
+    }
+    $workflow['30'] = @{ class_type = 'LoraLoader'; inputs = @{
+            model          = @('4', 0)
+            clip           = @('4', 1)
+            lora_name      = $loraName
+            strength_model = $LoraStrength
+            strength_clip  = $LoraStrength
+        }
+    }
+    foreach ($id in @('3', '6', '7', '21', '22')) {
+        if ($workflow.ContainsKey($id)) {
+            if ($workflow[$id].inputs.ContainsKey('model')) { $workflow[$id].inputs['model'] = @('30', 0) }
+            if ($workflow[$id].inputs.ContainsKey('clip')) { $workflow[$id].inputs['clip'] = @('30', 1) }
+        }
+    }
 }
 
 $body = @{ prompt = $workflow; client_id = [guid]::NewGuid().ToString() } | ConvertTo-Json -Depth 12 -Compress
@@ -241,9 +429,12 @@ foreach ($nodeId in $entry.outputs.PSObject.Properties.Name) {
     elapsed  = [math]::Round($sw.Elapsed.TotalSeconds, 1)
     model    = $ckpt
     mode     = $Mode
-    size     = "${Width}x${Height}"
+    size     = "${outW}x${outH}"
     steps    = $Steps
     cfg      = $Cfg
+    hires    = (-not $NoHires)
+    upscale  = [bool]$Upscale
+    faceFix  = [bool]$FaceFix
     seed     = $Seed
     promptId = $promptId
     launched = $startedHere

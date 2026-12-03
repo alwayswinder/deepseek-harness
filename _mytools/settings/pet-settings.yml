@@ -8,7 +8,7 @@
 
 version: 1
 exportedFrom: desktop
-exportedAt: 2026-10-21T02:14:34.479Z
+exportedAt: 2026-12-03T03:44:40.639Z
 name: "@local/dsh-little-icon"
 config:
   enabled: true
@@ -572,4 +572,77 @@ config:
     - https://www.bilibili.com/video/BV1vm411Z7ZN?p=198
     - https://www.bilibili.com/video/BV1vm411Z7ZN?p=199
     - https://www.bilibili.com/video/BV1vm411Z7ZN?p=200
+    - https://www.bilibili.com/video/BV1ZN411t7c5
+    - https://www.bilibili.com/video/BV1oM4y1y7nf
+    - https://www.bilibili.com/video/BV1vv4y1k7ow
+    - https://www.bilibili.com/video/BV16p4y1f7ut
+    - https://www.bilibili.com/video/BV1dc411b7QN
+    - https://www.bilibili.com/video/BV1Tm421x7Fm
+    - https://www.bilibili.com/video/BV1Ka4y1U7fG
+    - https://www.bilibili.com/video/BV1PT411a7fG
+    - https://www.bilibili.com/video/BV12krYYmEib
+    - https://www.bilibili.com/video/BV1Gy4y1Q7TT
+    - https://www.bilibili.com/video/BV18z421a73G
+    - https://www.bilibili.com/video/BV1PCxMzjEmn
+    - https://www.bilibili.com/video/BV15u3CzxE9c
+    - https://www.bilibili.com/video/BV1mR3qz8EG8
+    - https://www.bilibili.com/video/BV1buGFz8EfG
+    - https://www.bilibili.com/video/BV13SqNYvEkX
+    - https://www.bilibili.com/video/BV1CpsyzkEQe
+    - https://www.bilibili.com/video/BV1c3ZwY4Ere
+    - https://www.bilibili.com/video/BV1WNQ6YWEan
+    - https://www.bilibili.com/video/BV1nM4m1U7WJ
+    - https://www.bilibili.com/video/BV1ZC411x7kz
+    - https://www.bilibili.com/video/BV1Gk4y1L7hJ
+    - https://www.bilibili.com/video/BV15Y4y1U73F
+    - https://www.bilibili.com/video/BV1p2wLeyEf9
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=2
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=3
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=4
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=5
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=6
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=7
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=8
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=9
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=10
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=11
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=12
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=13
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=14
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=15
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=16
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=17
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=18
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=19
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=20
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=21
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=22
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=23
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=24
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=25
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=26
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=27
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=28
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=29
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=30
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=31
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=32
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=33
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=34
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=35
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=36
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=37
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=38
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=39
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=40
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=41
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=42
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=43
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=44
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=45
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=46
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=47
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=48
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=49
+    - https://www.bilibili.com/video/BV1p2wLeyEf9?p=50
   musicDir: D:\AI\Music

@@ -236,16 +236,20 @@ export function isInside(path, root) {
 }
 
 /**
- * The link list as the library works with it: trimmed, non-empty, and in the order
- * the settings hold.
+ * The link list as the library works with it: trimmed, non-empty, one of each
+ * spelling, and in the order the settings hold. A list edited by hand can repeat a
+ * link; the pet would play that song twice while the card showed two rows.
  * @param rows - the configured `musicLinks` value.
- * @returns the usable links.
+ * @returns the usable links, first spelling wins.
  */
 export function resolveMusicLinks(rows) {
   const links = []
+  const seen = new Set()
   for (const row of Array.isArray(rows) ? rows : []) {
     const text = typeof row === 'string' ? row.trim() : ''
-    if (text !== '') links.push(text)
+    if (text === '' || seen.has(text)) continue
+    seen.add(text)
+    links.push(text)
   }
   return links
 }

@@ -945,6 +945,10 @@ $SCRIPT:MusicLibrary = $null
 $SCRIPT:MusicTracks = @()
 # Whether the playlist being played is shuffled, as the host published it.
 $SCRIPT:MusicShuffle = $false
+# The songs a shuffled run has already played, newest last, so "previous" walks back
+# through them: a draw has no inverse of its own. Ids rather than indexes, because a
+# download that finishes or a playlist that is dropped renumbers the list.
+$SCRIPT:MusicHistory = New-Object System.Collections.Generic.List[string]
 $SCRIPT:MusicVolume = 70
 $SCRIPT:MusicDir = ''
 $SCRIPT:MusicMissing = 0
@@ -2586,8 +2590,11 @@ function Get-MusicDuckDecision([bool]$Stepped, [bool]$LoudNow, [int]$LoudSamples
         if ($heard -ge $SustainSamples) { return @{ Action = 'step'; Loud = 0; Quiet = 0 } }
         return @{ Action = 'none'; Loud = $heard; Quiet = 0 }
     }
-    $silent = 0
-    if (-not $LoudNow) { $silent = $QuietSamples + 1 }
+    # A hold of zero means "come back on the first quiet sample", not "come back while
+    # the other application is still playing": a sample that still hears it keeps the
+    # music down, or a zero hold would rise and fall once a second.
+    if ($LoudNow) { return @{ Action = 'none'; Loud = 0; Quiet = 0 } }
+    $silent = $QuietSamples + 1
     if ($silent -ge $HoldSeconds) { return @{ Action = 'return'; Loud = 0; Quiet = 0 } }
     return @{ Action = 'none'; Loud = 0; Quiet = $silent }
 }
@@ -2837,9 +2844,11 @@ function Open-MusicTrack([int]$Index, [bool]$Play, [long]$PositionMs = 0) {
     Save-MusicPlayerState
 }
 
-# The index one step lands on. Shuffled, it is drawn rather than stepped to and never
-# the one already playing, so a press always changes the song; otherwise it walks the
-# list in the direction pressed, wrapping at either end.
+# The index the next song lands on. Shuffled, it is drawn rather than stepped to and
+# never the one already playing, so a forward press always changes the song; otherwise
+# it walks the list in the direction pressed, wrapping at either end. "Previous" in a
+# shuffled run is answered from MusicHistory by Step-MusicTrack, because a draw has no
+# inverse: drawing again would step forward to a song nobody has heard yet.
 function Get-StepMusicIndex([int]$Delta) {
     $count = $SCRIPT:MusicTracks.Count
     if ($count -eq 0) { return -1 }
@@ -2853,9 +2862,35 @@ function Get-StepMusicIndex([int]$Delta) {
     return (((($index + $Delta) % $count) + $count) % $count)
 }
 
+# The index "previous" lands on in a shuffled run: the newest song this run already
+# played that is still in the list. -1 when the history holds nothing usable, and the
+# caller then draws at random. Pure apart from the pop, so a test can see it without
+# building a media player; a song that has left the list - another playlist, a
+# deleted file - is skipped rather than landing on whatever index it used to hold.
+function Get-MusicBackIndex {
+    while ($SCRIPT:MusicHistory.Count -gt 0) {
+        $wanted = $SCRIPT:MusicHistory[$SCRIPT:MusicHistory.Count - 1]
+        $SCRIPT:MusicHistory.RemoveAt($SCRIPT:MusicHistory.Count - 1)
+        for ($i = 0; $i -lt $SCRIPT:MusicTracks.Count; $i++) {
+            if ([string]$SCRIPT:MusicTracks[$i].Id -eq $wanted) { return $i }
+        }
+    }
+    return -1
+}
+
 function Step-MusicTrack([int]$Delta, [bool]$Play) {
-    $index = Get-StepMusicIndex $Delta
-    if ($index -lt 0) { return }
+    $index = -1
+    if ($SCRIPT:MusicShuffle -and $Delta -lt 0) { $index = Get-MusicBackIndex }
+    if ($index -lt 0) {
+        $index = Get-StepMusicIndex $Delta
+        if ($index -lt 0) { return }
+        if ($SCRIPT:MusicShuffle -and $Delta -ge 0 -and $SCRIPT:MusicCurrentId -ne '') {
+            # Remembered before the open, so "previous" comes back to the song that was
+            # playing rather than to whatever the list happens to hold at that index.
+            $SCRIPT:MusicHistory.Add([string]$SCRIPT:MusicCurrentId)
+            if ($SCRIPT:MusicHistory.Count -gt 50) { $SCRIPT:MusicHistory.RemoveAt(0) }
+        }
+    }
     # Asking for another song is asking to listen: whatever another application is
     # doing, this is not the step aside any more (see Clear-MusicStepAside).
     Clear-MusicStepAside
@@ -2904,6 +2939,8 @@ function Stop-MusicPlayback {
     $SCRIPT:MusicCurrentFile = ''
     $SCRIPT:MusicPlaying = $false
     $SCRIPT:MusicStarted = $false
+    # A stopped playlist has no "previous" worth walking back into.
+    $SCRIPT:MusicHistory.Clear()
     Clear-MusicStepAside
     Save-MusicPlayerState
 }
@@ -2924,6 +2961,13 @@ function Apply-MusicLibrary {
         $SCRIPT:MusicIndex = $index
         return
     }
+    if ($index -ge 0) {
+        # The same song lives at another path now - its playlist folder, or the music
+        # directory itself - so it is opened again where it is. Treating it as a song
+        # that left the list would stop what the person was listening to.
+        Open-MusicTrack $index $SCRIPT:MusicPlaying 0
+        return
+    }
     $position = 0
     $play = $false
     if ($SCRIPT:MusicRestore) {
@@ -2938,12 +2982,16 @@ function Apply-MusicLibrary {
         $SCRIPT:MusicRestore = $false
     }
     if ($index -lt 0) {
-        # The track that was loaded is gone: carry on from the same place in the list,
-        # playing if it was playing, and otherwise wait to be asked.
-        $index = [Math]::Min([Math]::Max($SCRIPT:MusicIndex, 0), $SCRIPT:MusicTracks.Count - 1)
+        # The track that was loaded is gone: the list itself changed, which is what a
+        # playlist switch is. Its numbers do not carry over - the tenth song of a
+        # 200-song collection has nothing to do with the tenth of a 23-song one - so
+        # the new list starts at its own first song, playing if the old one was.
+        $index = 0
         $position = 0
         $play = $SCRIPT:MusicPlaying
     }
+    # The old indexes belonged to another list: a shuffled run starts over with it.
+    $SCRIPT:MusicHistory.Clear()
     Open-MusicTrack $index $play $position
 }
 
@@ -2960,7 +3008,11 @@ function Read-MusicLibrary {
     $SCRIPT:MusicLibrary = $data
     $SCRIPT:MusicTracks = $tracks
     $SCRIPT:MusicDir = [string]$data.dir
-    $SCRIPT:MusicShuffle = $data.shuffle -eq $true
+    $shuffle = $data.shuffle -eq $true
+    # Switching the mode changes what "previous" means, so the songs the other mode
+    # walked through are not carried into it.
+    if ($shuffle -ne $SCRIPT:MusicShuffle) { $SCRIPT:MusicHistory.Clear() }
+    $SCRIPT:MusicShuffle = $shuffle
     # Whether this process steps aside for another player, and how, is configuration:
     # it arrives with the library and applies at once; a host that predates a field
     # leaves the default in force. Every number is parsed rather than cast, because
@@ -3042,13 +3094,15 @@ function Get-MusicStatusText {
         if ($SCRIPT:MusicMissing -gt 0) { return ($SCRIPT:Labels.MusicMissing -f $SCRIPT:MusicMissing) }
         return $SCRIPT:Labels.MusicEmpty
     }
-    if ($SCRIPT:MusicPlaying) { return ($SCRIPT:Labels.MusicNowPlaying -f $title) }
     if ($SCRIPT:MusicSteppedAside) {
         # Which sentence fits is what the step aside actually did: a fade that is
-        # still audible reads as lowered, and a pause reads as paused.
+        # still audible reads as lowered, and a pause reads as paused. It is named
+        # before the playing state because a fade leaves Playing true while the
+        # volume is a fifth of the one the card holds.
         if ($SCRIPT:MusicDuckMode -eq 'pause') { return ($SCRIPT:Labels.MusicDucked -f $title) }
         return ($SCRIPT:Labels.MusicDuckedFade -f $title)
     }
+    if ($SCRIPT:MusicPlaying) { return ($SCRIPT:Labels.MusicNowPlaying -f $title) }
     if ($SCRIPT:MusicStarted) { return ($SCRIPT:Labels.MusicPaused -f $title) }
     return ($SCRIPT:Labels.MusicReady -f $title)
 }
@@ -4346,8 +4400,9 @@ if ($SelfTest) {
     # whether the step comes back, and after how much silence, is what decides whether
     # somebody's video keeps being interrupted, and it cannot be read off a running
     # pet. The samples are one second apart, the sustain is two of them, and the hold
-    # is the configured three seconds; the last case is a hold of zero, which comes
-    # back on the first quiet sample.
+    # is the configured three seconds; a hold of zero comes back on the first quiet
+    # sample, but a sample that still hears the other application must keep the music
+    # down, or a zero hold would rise and fall once a second.
     Write-Output ("duck-decision: " + (@(
         "quiet=$((Get-MusicDuckDecision $false $false 0 0 3 2).Action)",
         "loud-1=$((Get-MusicDuckDecision $false $true 0 0 3 2).Action)",
@@ -4355,7 +4410,8 @@ if ($SelfTest) {
         "stepped-quiet-1=$((Get-MusicDuckDecision $true $false 0 0 3 2).Action)",
         "stepped-quiet-3=$((Get-MusicDuckDecision $true $false 0 2 3 2).Action)",
         "stepped-loud=$((Get-MusicDuckDecision $true $true 0 2 3 2).Action)",
-        "stepped-hold-0=$((Get-MusicDuckDecision $true $false 0 0 0 2).Action)"
+        "stepped-hold-0=$((Get-MusicDuckDecision $true $false 0 0 0 2).Action)",
+        "stepped-loud-hold-0=$((Get-MusicDuckDecision $true $true 0 0 0 2).Action)"
     ) -join ' '))
     # And the slope itself, which is otherwise only visible by listening: one step of
     # a one-second fade is 50/1000 of the way, it stops on the target rather than
@@ -4541,6 +4597,22 @@ if ($SelfTest) {
     $forward = Get-StepMusicIndex 1
     $SCRIPT:MusicIndex = $forward
     [void]$musicProbeLines.Add("order=$forward,$(Get-StepMusicIndex -1)")
+    # Shuffled, "previous" walks back through the songs this run already played,
+    # because a draw has no inverse; a song that has left the list is skipped. The
+    # history is read rather than played, so no media player is built here either.
+    $SCRIPT:MusicTracks = @(
+        [pscustomobject]@{ Id = 'a'; Title = 'A'; File = 'C:\music\a.m4a' }
+        [pscustomobject]@{ Id = 'b'; Title = 'B'; File = 'C:\music\b.m4a' }
+    )
+    $SCRIPT:MusicHistory.Clear()
+    $SCRIPT:MusicHistory.Add('a')
+    $backOne = Get-MusicBackIndex
+    $backGone = Get-MusicBackIndex
+    $SCRIPT:MusicHistory.Add('not-in-the-list')
+    $SCRIPT:MusicHistory.Add('b')
+    $backSkip = Get-MusicBackIndex
+    $backEmpty = Get-MusicBackIndex
+    [void]$musicProbeLines.Add("back=$backOne repeat=$backGone skip=$backSkip empty=$backEmpty")
     # A chosen picture adds the one row that goes back to the desktop wallpaper: that
     # row is built from what the host published, so it exists exactly while a picture
     # is chosen, and the row for choosing one is there either way.

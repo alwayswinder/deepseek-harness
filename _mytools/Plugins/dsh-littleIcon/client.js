@@ -1133,7 +1133,10 @@ window.__ModuleLoader__.load({
       for (const row of group.rows) {
         const title = typeof row.title === 'string' ? row.title.trim() : ''
         if (title === '') continue
-        const cut = title.lastIndexOf(' - ')
+        // The FIRST separator, the same rule the Host names a playlist folder by: a
+        // collection's parts repeat its name and then their own title, which may hold
+        // more separators of its own.
+        const cut = title.indexOf(' - ')
         return cut > 0 ? title.slice(0, cut) : title
       }
       return group.base
@@ -1276,7 +1279,13 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const links = Array.isArray(draft.musicLinks) ? draft.musicLinks : []
+      // A hand-edited list can repeat a link or carry stray spaces; the Host reads it
+      // trimmed and once, so the card shows the same rows, and a write from here
+      // cleans both out of the configuration.
+      const links = [...new Set((Array.isArray(draft.musicLinks) ? draft.musicLinks : [])
+        .filter(entry => typeof entry === 'string')
+        .map(entry => entry.trim())
+        .filter(entry => entry !== ''))]
       const { rows, extras } = musicRows(library, links)
       // One line per source rather than one per song: a playlist is what a person added,
       // and the songs inside it are what they open when they want them.
@@ -1334,11 +1343,15 @@ window.__ModuleLoader__.load({
       const player = library?.player ?? null
       const playing = player?.playing === true
       const playingTitle = typeof player?.title === 'string' ? player.title : ''
+      // A fade leaves the pet playing at a lower volume, so `playing` is still true
+      // while `ducked` is: the step aside has to be named before the plain playing
+      // state, or the card says the music is at the volume the slider holds while it
+      // is turned down to a fifth of it.
       const nowText = playingTitle === ''
         ? t('musicNotPlaying')
-        : playing ? t('musicPlaying', { title: playingTitle })
-          : player?.ducked === true
-            ? t(player.duckedMode === 'pause' ? 'musicDucked' : 'musicDuckedFade', { title: playingTitle })
+        : player?.ducked === true
+          ? t(player.duckedMode === 'pause' ? 'musicDucked' : 'musicDuckedFade', { title: playingTitle })
+          : playing ? t('musicPlaying', { title: playingTitle })
             : t('musicPaused', { title: playingTitle })
       const warning = library?.warning === 'inside-checkout' ? t('musicWarnInsideCheckout')
         : library?.warning === 'unwritable' ? t('musicWarnUnwritable') : ''

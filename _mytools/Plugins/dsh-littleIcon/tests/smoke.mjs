@@ -135,9 +135,11 @@ assert.equal(isInside('E:\\AI\\DSH', 'E:\\AI\\DSH'), true)
 assert.equal(isInside('E:\\AI\\DSH2\\music', 'E:\\AI\\DSH'), false)
 assert.equal(isInside('E:\\media', 'E:\\AI\\DSH'), false)
 
-// The link list: blank rows are not links, and the order the settings hold is the
-// order the pet plays.
+// The link list: blank rows are not links, a repeated spelling is one song, and the
+// order the settings hold is the order the pet plays.
 assert.deepEqual(resolveMusicLinks(['  BV1  ', '', '   ', 'av2']), ['BV1', 'av2'])
+assert.deepEqual(resolveMusicLinks(['BV1', 'BV1', ' av2 ', 'BV1']), ['BV1', 'av2'],
+  'a hand-edited list that repeats a link must not play that song twice')
 assert.deepEqual(resolveMusicLinks(undefined), [])
 
 // A payload whose leading box is not the media box is cut back to the `ftyp` box —
@@ -1045,8 +1047,8 @@ if (process.platform === 'win32') {
   // before the music pauses (a notification ding does not), and only a pause this
   // probe made comes back, after the configured stretch of silence.
   assert.match(selfTest.stdout,
-    /duck-decision: quiet=none loud-1=none loud-2=step stepped-quiet-1=none stepped-quiet-3=return stepped-loud=none stepped-hold-0=return/,
-    'the duck decision must step aside on sustained sound and return only from its own step')
+    /duck-decision: quiet=none loud-1=none loud-2=step stepped-quiet-1=none stepped-quiet-3=return stepped-loud=none stepped-hold-0=return stepped-loud-hold-0=none/,
+    'the duck decision must step aside on sustained sound and return only from its own step, never while the other application is still heard')
   // The fade is a slope rather than a jump, and its one step is the same size in both
   // directions: a whole fade lasts a second at 50 ms a step, it stops on the target
   // instead of overshooting, and the last step up lands exactly on full volume.
@@ -1075,7 +1077,7 @@ if (process.platform === 'win32') {
   // download entry's count, and the two commands that leave this process.
   const musicMenu = /music-menu: (.*)/.exec(selfTest.stdout)
   assert.ok(musicMenu !== null, 'the self test must report the music submenu')
-  const [musicReady, musicPlaying, musicSyncing, musicMissing, musicEmpty, musicFolder, musicSyncClick, musicVolume, musicSlider, musicSliderCommit, musicSliderLabel, musicPresetCommit, musicShuffle, musicOrder] =
+  const [musicReady, musicPlaying, musicSyncing, musicMissing, musicEmpty, musicFolder, musicSyncClick, musicVolume, musicSlider, musicSliderCommit, musicSliderLabel, musicPresetCommit, musicShuffle, musicOrder, musicBack] =
     musicMenu[1].trim().split(' >> ')
   assert.equal(musicReady.split('|')[0], `ToolStripMenuItem=${labels.MusicReady.replace('{0}', 'Song A')}[False]`,
     'a track that has not been started says which one it is and that it is ready')
@@ -1118,6 +1120,8 @@ if (process.platform === 'win32') {
   assert.equal(musicShuffle, 'shuffle=read=on:1,0 changed=True',
     'a shuffled playlist is read from the host and its next song is never the current one')
   assert.equal(musicOrder, 'order=1,0', 'and without shuffle the list is walked in order')
+  assert.equal(musicBack, 'back=0 repeat=-1 skip=1 empty=-1',
+    'shuffled "previous" walks back through the songs already played and skips one that left the list')
   // Adding and removing links belongs to the settings card, where a text field and a
   // list can be shown; the pet's submenu carries playback and the volume only, so the
   // entry and the label it needed are both gone.
@@ -3052,6 +3056,12 @@ assert.deepEqual(rowText(musicRows[1]), ['BV2', t('musicMissing'), t('musicRemov
 assert.deepEqual(rowText(musicRows[2]), ['Orphan', t('musicReady'), t('musicExtrasRemove')],
   'a file without a link is listed apart from the links')
 
+// A hand-edited list can repeat a link: the Host reads it once and so does the card,
+// or the same song would be offered twice and one remove would delete both rows.
+const duplicated = renderMusic(sampleLibrary, { musicLinks: ['BV1', 'BV1', 'BV2'], musicDir: '' })
+assert.equal(duplicated.filter(node => node.props?.className === 'dli-music-row').length, 3,
+  'a repeated link is one row, plus the file that has no link')
+
 // The transport buttons ask the pet, which is the half that owns the audio.
 musicFetches.length = 0
 await musicElements.filter(node => node.type === 'button' && node.children?.includes(t('musicNext')))[0].props.onClick()
@@ -3138,6 +3148,22 @@ const setText = strings(setLine)
 assert.ok(setText.includes('专辑'), 'the set is named by its own title, not by a part')
 assert.ok(setText.includes(t('musicSetCount', { count: 2, ready: 1 })), 'and says how much of it is here')
 assert.ok(setText.includes(t('musicSetOpen')), 'and offers to open it')
+// A collection's part repeats the collection name and then its own title, which may
+// hold more separators: the set is named up to the FIRST one, the same rule the Host
+// uses for its folder, not up to the last.
+const firstSeparatorLibrary = {
+  ...sampleLibrary,
+  extras: [],
+  entries: [
+    { link: 'BV3', id: 'BV3', state: 'ready', title: '专辑 - 001. 歌名 - 歌手', owner: 'up', durationMs: 1000, size: 10 },
+    { link: 'BV3?p=2', id: 'BV3-p2', state: 'ready', title: '专辑 - 002. 另一首 - 歌手', owner: 'up', durationMs: 1000, size: 10 },
+  ],
+}
+const firstSeparatorText = strings(renderMusic(firstSeparatorLibrary, { musicLinks: ['BV3', 'BV3?p=2'] })
+  .find(node => node.props?.className === 'dli-music-set'))
+assert.ok(firstSeparatorText.includes('专辑'), 'a set without a recorded title is named up to the first separator')
+assert.equal(firstSeparatorText.some(text => text.includes('001. 歌名')), false,
+  'not up to the last one, which would keep the part and its artist')
 
 // Open, its songs are the rows they always were — and the set's own button drops all of
 // them in one configuration write and one Host request, rather than a hundred.
@@ -3267,11 +3293,13 @@ assert.equal(offDuck.level.props.control.props.disabled, true, 'and the level')
 assert.equal(offDuck.hold.props.control.props.disabled, true, 'and the hold')
 // What the pet reports about a step aside it made itself is said in the card's own
 // line, in the words of whichever kind it was.
-const duckedCard = (mode) => strings(renderMusic(
-  { ...sampleLibrary, player: { playing: false, ducked: true, duckedMode: mode, id: 'BV1', title: 'Song One', positionMs: 1000, error: '' } },
+const duckedCard = (mode, playing = false) => strings(renderMusic(
+  { ...sampleLibrary, player: { playing, ducked: true, duckedMode: mode, id: 'BV1', title: 'Song One', positionMs: 1000, error: '' } },
   { musicLinks: ['BV1', 'BV2'] }))
 assert.ok(duckedCard('fade').includes(t('musicDuckedFade', { title: 'Song One' })),
   'a fade is reported as the volume being turned down')
+assert.ok(duckedCard('fade', true).includes(t('musicDuckedFade', { title: 'Song One' })),
+  'a fade leaves the pet playing, so the step aside is still what the card says')
 assert.ok(duckedCard('pause').includes(t('musicDucked', { title: 'Song One' })),
   'and a pause as a pause, whichever way the card itself is set')
 // A selection whose playlist is no longer in the list shows All rather than a stale name,

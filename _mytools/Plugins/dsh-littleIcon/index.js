@@ -631,6 +631,18 @@ function clampDuckHold(value) {
 }
 
 /**
+ * A timestamp that always moves forward. The pet applies a command or a notice only
+ * when its stamp is newer than the last one it applied, so two that arrive in the
+ * same millisecond would otherwise lose the second one.
+ * @param previous - the command or notice this one follows, if any.
+ * @returns milliseconds since the epoch, strictly greater than the previous stamp.
+ */
+function stampAfter(previous) {
+  const now = Date.now()
+  return typeof previous?.at === 'number' && now <= previous.at ? previous.at + 1 : now
+}
+
+/**
  * What the agents report right now: whether work is under way once the agents
  * blocked on a human answer are set aside, and whether one of them is waiting for
  * that answer. The two waterfalls that ask the user leave the agent `running`
@@ -1915,7 +1927,7 @@ export function apply(ctx, config) {
     // above the pet once. The first publish only records it: the value the run
     // started with is not news.
     if (lastPublishedVolume !== undefined && volume !== lastPublishedVolume) {
-      musicNotice = { at: Date.now(), kind: 'volume', percent: Math.round(volume) }
+      musicNotice = { at: stampAfter(musicNotice), kind: 'volume', percent: Math.round(volume) }
     }
     lastPublishedVolume = volume
     const { dir, warning } = musicDirNow()
@@ -2012,8 +2024,8 @@ export function apply(ctx, config) {
     void current.sync(links).then((result) => {
       if (disposed) return
       musicNotice = result.ok === true
-        ? { at: Date.now(), kind: 'synced', added: result.added, failed: result.failed.length, total: result.total }
-        : { at: Date.now(), kind: 'refused', added: 0, failed: 0, total: 0 }
+        ? { at: stampAfter(musicNotice), kind: 'synced', added: result.added, failed: result.failed.length, total: result.total }
+        : { at: stampAfter(musicNotice), kind: 'refused', added: 0, failed: 0, total: 0 }
       guarded('music publish', publishMusic)
       ctx.logger.info('little-icon music: sync finished, %d added, %d failed', result.added ?? 0, result.failed?.length ?? 0)
     }, (error) => {
@@ -2032,7 +2044,7 @@ export function apply(ctx, config) {
       })
       child.unref()
     })
-    if (!outcome.ok) musicNotice = { at: Date.now(), kind: 'no-dir', added: 0, failed: 0, total: 0 }
+    if (!outcome.ok) musicNotice = { at: stampAfter(musicNotice), kind: 'no-dir', added: 0, failed: 0, total: 0 }
   }
 
   // The desktop shell runs this host as an Electron process in Node mode, so the
@@ -2941,10 +2953,10 @@ export function apply(ctx, config) {
           // pet as well: the menu has no page of its own to report in, and the card's
           // own notice is the same event seen from the same place.
           musicNotice = outcome.ok !== true
-            ? { at: Date.now(), kind: 'add-failed', reason: String(outcome.reason ?? 'unknown') }
+            ? { at: stampAfter(musicNotice), kind: 'add-failed', reason: String(outcome.reason ?? 'unknown') }
             : outcome.duplicate === true
-              ? { at: Date.now(), kind: 'duplicate' }
-              : { at: Date.now(), kind: 'added', title: String(outcome.title ?? '') }
+              ? { at: stampAfter(musicNotice), kind: 'duplicate' }
+              : { at: stampAfter(musicNotice), kind: 'added', title: String(outcome.title ?? '') }
           publishMusic()
           return outcome
         })
@@ -2989,7 +3001,7 @@ export function apply(ctx, config) {
         serveJson(res, () => {
           const count = Number.parseInt(queryOf(req).get('count') ?? '', 10)
           if (!Number.isSafeInteger(count) || count < 1) return { ok: false, reason: 'count' }
-          musicNotice = { at: Date.now(), kind: 'added-many', count }
+          musicNotice = { at: stampAfter(musicNotice), kind: 'added-many', count }
           publishMusic()
           return { ok: true, count }
         })
@@ -3032,7 +3044,7 @@ export function apply(ctx, config) {
         serveJson(res, () => {
           const action = queryOf(req).get('action') ?? ''
           if (!MUSIC_COMMANDS.has(action)) return { ok: false, reason: 'unknown' }
-          musicCommand = { action, at: Date.now() }
+          musicCommand = { action, at: stampAfter(musicCommand) }
           publishMusic()
           return { ok: true, action }
         })
@@ -3060,7 +3072,7 @@ export function apply(ctx, config) {
   /** Starts relaying the level, and asks the pet to start measuring it. */
   const startLevelRelay = () => {
     if (levelTimer !== undefined) return
-    musicCommand = { action: 'meter-on', at: Date.now() }
+    musicCommand = { action: 'meter-on', at: stampAfter(musicCommand) }
     publishMusic()
     levelTimer = setInterval(() => {
       let frame
@@ -3088,7 +3100,7 @@ export function apply(ctx, config) {
     if (levelTimer === undefined) return
     clearInterval(levelTimer)
     levelTimer = undefined
-    musicCommand = { action: 'meter-off', at: Date.now() }
+    musicCommand = { action: 'meter-off', at: stampAfter(musicCommand) }
     publishMusic()
   }
 

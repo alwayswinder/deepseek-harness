@@ -792,7 +792,7 @@ function Get-Labels {
         RecordCopyFailed      = 'Recording saved, but it could not be copied to the clipboard'
         RecordFailed          = 'The recording could not be started.'
         RecordEmpty           = 'The recording wrote no file.'
-        RecordMissingFfmpeg   = 'ffmpeg is missing, so nothing was recorded. Open Special > Video clip once; that window downloads it.'
+        RecordMissingFfmpeg   = 'ffmpeg is missing, so nothing was recorded. Open Special > Video clip and press Download; that window installs ffmpeg.'
         TempSpace             = 'Temp space'
         Music                 = 'Music'
         MusicPlay             = 'Play'

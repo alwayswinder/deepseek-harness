@@ -746,6 +746,18 @@ for (const key of Object.keys(labels).filter(name => name.startsWith('Record')))
   assert.match(petSource, new RegExp(`^\\s+${key}\\s+=`, 'm'),
     `pet/pet.ps1 has no English fallback for ${key}`)
 }
+// The recorder's own repair path is the clip window's Download button, so that
+// button has to install ffmpeg before it looks for yt-dlp: a machine missing both
+// tools must still come out of one click with a working recorder.
+assert.ok((() => {
+  const text = readFileSync(join(root, 'pet', 'video-clip.ps1'), 'utf8')
+  const from = text.indexOf('$btnDownload.add_Click({')
+  const to = text.indexOf('$form.add_FormClosed({')
+  const install = text.indexOf('Install-Ffmpeg', from)
+  const ytdlp = text.indexOf('Find-YtDlp', from)
+  return from >= 0 && to > from &&
+    install > from && install < to && ytdlp > from && ytdlp < to && install < ytdlp
+})(), 'the clip window installs ffmpeg before it checks yt-dlp')
 // The recording row hangs under Special next to the video clip window, because
 // both are this process's own screens, and above the temp space page, which is
 // DSH's. The row is the one that changes meaning while ffmpeg runs.

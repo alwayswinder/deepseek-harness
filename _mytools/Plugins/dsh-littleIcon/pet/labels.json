@@ -80,7 +80,7 @@
   "RecordCopyFailed": "录屏已保存，但没能复制到剪贴板",
   "RecordFailed": "录屏没能开始。",
   "RecordEmpty": "这段录制没有写出文件。",
-  "RecordMissingFfmpeg": "找不到 ffmpeg，所以没有录制。先打开一次「特殊功能 → 视频截取」，那个窗口会把它下载下来。",
+  "RecordMissingFfmpeg": "找不到 ffmpeg，所以没有录制。打开「特殊功能 → 视频截取」点一次「下载」，那个窗口会装好 ffmpeg。",
   "TempSpace": "临时空间",
   "Music": "听歌",
   "MusicPlay": "开始",

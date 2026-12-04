@@ -4,19 +4,19 @@
 #   pnpm run verify-translation-pairing --write _mytools/Plugins/dsh-littleIcon/README.md
 /:
   en: dab7b7f9b1220c97
-  zh: 41983995b17925ff
+  zh: a308664a45036d08
 /local-dsh-little-icon:
   en: 8a67acbbab28feab
   zh: d5e62b617ac8b9a1
 /local-dsh-little-icon/summary:
-  en: ebddeb0a0ef1b1cb
+  en: b29fa4442f69bd11
   zh: 3c0b203cc9ae725f
 /local-dsh-little-icon/table-of-contents:
   en: 5bf183682720b33f
   zh: eb4a554325513e9e
 /local-dsh-little-icon/use-this-package:
-  en: 79b58eaa8af151cb
-  zh: 74b268d321588e7b
+  en: 19c15db1bcb0ce8f
+  zh: 6d8d731ae81bf827
 /local-dsh-little-icon/understand-the-implementation:
   en: 5b218b893f755415
   zh: b5e81b376af5c9aa
@@ -24,8 +24,8 @@
   en: 662496e2fd2200d2
   zh: 9f7b87f7435ed11e
 /local-dsh-little-icon/known-limitations-and-deferred-work:
-  en: 2e55ebfede3965fe
-  zh: 9c2f81b873d171fe
+  en: 5a20d310454a0ffd
+  zh: 1a259cf15ed8aedd
 /local-dsh-little-icon/known-limitations-and-deferred-work/dev-note:
   en: 9cb3fe5c4cc99f29
   zh: f177199e7772a6f2

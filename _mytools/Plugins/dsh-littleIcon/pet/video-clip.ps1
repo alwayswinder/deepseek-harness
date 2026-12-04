@@ -97,7 +97,8 @@ $SCRIPT:DefaultLabels = @{
     VideoClipBadTime        = 'Start and end must be a time like 00:12:30, or seconds.'
     VideoClipBadRange       = 'The end has to come after the start.'
     VideoClipBadDir         = 'Choose the folder the clip is saved to.'
-    VideoClipNoYtdlp        = 'yt-dlp was not found. Install it with "pip install yt-dlp" and open this window again.'
+    VideoClipNoYtdlp        = 'yt-dlp was not found. Install it with "pip install yt-dlp", then press Download again.'
+    VideoClipFfmpegOnly     = 'ffmpeg is ready, so screen recording works now. Video clip still needs yt-dlp: pip install yt-dlp, then press Download again.'
     VideoClipFfmpegWait     = 'ffmpeg is missing, so it is being downloaded once (about 200 MB)...'
     VideoClipFfmpegReady    = 'ffmpeg is ready.'
     VideoClipFfmpegFailed   = 'ffmpeg could not be downloaded. See the log below.'
@@ -1077,9 +1078,11 @@ $btnDownload.add_Click({
     $dir = $tbDir.Text.Trim()
     if ($dir -eq '') { Set-Status (T 'VideoClipBadDir'); return }
 
-    $ytdlp = Find-YtDlp
-    if ($null -eq $ytdlp) { Set-Status (T 'VideoClipNoYtdlp'); return }
-
+    # ffmpeg comes first: the recorder's own missing-ffmpeg notice sends a person
+    # to this button, and the download needs nothing of yt-dlp, so a machine with
+    # both tools absent ends up with a working recorder. Only then is yt-dlp
+    # checked, and the status says which half is still missing.
+    $installedFfmpeg = $false
     if ([string]::IsNullOrWhiteSpace($SCRIPT:FfmpegDir)) {
         $target = Join-Path (Get-DshHome) 'tools\ffmpeg'
         Set-Status (T 'VideoClipFfmpegWait')
@@ -1088,6 +1091,7 @@ $btnDownload.add_Click({
         if (Install-Ffmpeg $target) {
             $SCRIPT:FfmpegDir = Find-FfmpegDir (Join-Path $target 'bin')
             if (-not [string]::IsNullOrWhiteSpace($SCRIPT:FfmpegDir)) {
+                $installedFfmpeg = $true
                 Add-Log ((T 'VideoClipFfmpegReady') + ' ' + (T 'VideoClipFfmpegDir') -f (Join-Path $target 'bin'))
             }
         }
@@ -1095,6 +1099,17 @@ $btnDownload.add_Click({
             Set-Status (T 'VideoClipFfmpegFailed')
             return
         }
+    }
+
+    $ytdlp = Find-YtDlp
+    if ($null -eq $ytdlp) {
+        if ($installedFfmpeg) {
+            Add-Log (T 'VideoClipFfmpegOnly')
+            Set-Status (T 'VideoClipFfmpegOnly')
+        } else {
+            Set-Status (T 'VideoClipNoYtdlp')
+        }
+        return
     }
 
     try { [void][System.IO.Directory]::CreateDirectory($dir) } catch { }

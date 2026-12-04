@@ -16,7 +16,7 @@ const SUMMARY = process.argv.includes('--summary')
 const FORCE = process.argv.includes('--force')
 
 /** 需要单独点名关注的标的（代码）。 */
-const SPECIAL = new Set(['600941'])
+const SPECIAL = new Set(['600941', '513330'])
 /** 大盘指数：secid → 简称。 */
 const INDEXES = [
   ['1.000001', '上证'],

@@ -17,6 +17,10 @@ const FORCE = process.argv.includes('--force')
 
 /** 需要单独点名关注的标的（代码）。 */
 const SPECIAL = new Set(['600941', '513330'])
+/** 持仓之外要盯的标的：代码、名称、东财 secid、价格小数位。 */
+const EXTRA = [
+  { code: '00700', name: '腾讯控股', secid: '116.00700', decimals: 3 },
+]
 /** 大盘指数：secid → 简称。 */
 const INDEXES = [
   ['1.000001', '上证'],
@@ -59,7 +63,11 @@ const positions = (snapshot.positions ?? []).filter((p) => p.code && p.qty > 0)
 
 const url =
   'http://push2.eastmoney.com/api/qt/ulist.np/get?secids=' +
-  [...positions.map((p) => secid(p.code)), ...INDEXES.map((i) => i[0])].join(',') +
+  [
+    ...positions.map((p) => secid(p.code)),
+    ...INDEXES.map((i) => i[0]),
+    ...EXTRA.map((e) => e.secid),
+  ].join(',') +
   '&fields=f2,f3,f12,f14,f18&fltt=1'
 const resp = await fetch(url, { headers: { Referer: 'http://quote.eastmoney.com/' } })
 if (!resp.ok) throw new Error(`行情接口 ${resp.status}`)
@@ -87,6 +95,21 @@ const indexes = INDEXES.map(([id, label]) => {
   const d = byCode.get(id.split('.')[1])
   return { label, chgPct: d && Number.isFinite(d.f3) ? Number(d.f3) / 100 : null }
 }).filter((i) => i.chgPct !== null)
+
+/** 持仓之外的关注标的：只报价格与涨跌，没有成本。 */
+const extras = []
+for (const e of EXTRA) {
+  const d = byCode.get(e.code)
+  if (!d || !Number.isFinite(d.f2)) continue
+  extras.push({
+    code: e.code,
+    name: e.name,
+    price: d.f2 / 10 ** e.decimals,
+    chgPct: Number(d.f3) / 100,
+    cost: 0,
+    qty: 0,
+  })
+}
 
 const totalValue = rows.reduce((s, r) => s + r.price * r.qty, 0)
 const totalPnl = rows.reduce((s, r) => s + (r.price - r.cost) * r.qty, 0)
@@ -127,10 +150,13 @@ if (indexes.length) {
   lines.push('大盘 ' + indexes.map((i) => `${i.label} ${sign(i.chgPct)}%`).join(' '))
 }
 
-const watch = rows.filter((r) => SPECIAL.has(r.code) || Math.abs(r.chgPct) >= 3)
+const watch = [
+  ...rows.filter((r) => SPECIAL.has(r.code) || Math.abs(r.chgPct) >= 3),
+  ...extras,
+]
 for (const r of watch) {
-  const pnl = ((r.price / r.cost - 1) * 100).toFixed(1)
-  lines.push(`关注 ${r.name} ${r.price} ${sign(r.chgPct)}% 浮盈 ${pnl}%`)
+  const pnl = r.cost > 0 ? ` 浮盈 ${((r.price / r.cost - 1) * 100).toFixed(1)}%` : ''
+  lines.push(`关注 ${r.name} ${r.price} ${sign(r.chgPct)}%${pnl}`)
 }
 
 // 与上次输出比对，没变化就不重复推

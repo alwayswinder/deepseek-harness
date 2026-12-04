@@ -243,7 +243,9 @@ export function apply(ctx) {
   const panelFile = join(dataDir, 'panel.json')
   /** Panel → Host: one click. */
   const commandFile = join(dataDir, 'command.json')
-  /** Panel-owned geometry, so a reopened window lands where it was. */
+  /** Pet → Host: the screen the pet is on, refreshed whenever the pet moves. */
+  const petScreenFile = join(dataDir, 'pet.json')
+  /** Panel-owned unfolded Workspaces, so a reopened panel comes back the way it was. */
   const windowFile = join(dataDir, 'window.json')
   const logFile = join(dataDir, 'panel.log')
   /** Host-side trail: what the page sent, and what the panel asked for. */
@@ -257,7 +259,7 @@ export function apply(ctx) {
   let currentWorkspaceId = null
   /** The Session in the main view, so the panel can mark the conversation it shows. */
   let currentSessionId = null
-  /** Where the pet was when it asked, so the panel opens on that screen. */
+  /** The screen the pet last published, so every show centers the panel on it. */
   let anchor = null
   /** Last time this Host published a state; the panel ends itself when it stops moving. */
   let aliveAt = Date.now()
@@ -280,10 +282,26 @@ export function apply(ctx) {
     }
   }
 
+  /**
+   * Read the screen a document names.
+   * @param document - the pet's screen file, or a show request.
+   * @returns the screen index, or undefined when the document names none.
+   */
+  const screenOf = (document) => {
+    const screen = Number(document.screen)
+    if (!Number.isInteger(screen) || screen < 0) return undefined
+    return screen
+  }
+
   /** The complete panel state; every write carries all of it. */
   const panelState = () => JSON.stringify({
     revision, showAt, items, currentWorkspaceId, currentSessionId, aliveAt, anchor,
   })
+
+  // A pet that was already running published its screen before the first click,
+  // so even the first show lands on it.
+  const initialScreen = screenOf(readJsonFile(petScreenFile) ?? {})
+  if (initialScreen !== undefined) anchor = { screen: initialScreen }
 
   writeAtomic(panelFile, panelState())
 
@@ -292,6 +310,22 @@ export function apply(ctx) {
     revision += 1
     aliveAt = Date.now()
     writeAtomic(panelFile, panelState())
+  }
+
+  /**
+   * Adopt the screen the pet just published, so a show that did not come from
+   * the pet menu still opens on the screen the pet is on now.
+   * @param screen - the published screen index.
+   */
+  const notePetScreen = (screen) => {
+    if (screen === undefined) return
+    if (anchor !== null && anchor.screen === screen) return
+    anchor = { screen }
+    // Not a revision bump: the list did not move, and the panel reads the anchor
+    // again only when it is asked to show.
+    aliveAt = Date.now()
+    writeAtomic(panelFile, panelState())
+    hostLog(`pet screen ${screen}`)
   }
 
   /** Relay one click to every subscribed page. */
@@ -349,33 +383,21 @@ export function apply(ctx) {
 
   /**
    * Ask the panel to come to the front, starting it when it is not running.
-   * @param nextAnchor - the pet's screen and relative position, when the request came from it.
+   * @param nextAnchor - the pet's screen, when the request came from it.
    */
   const requestShow = (nextAnchor) => {
     if (nextAnchor !== undefined) anchor = nextAnchor
     showAt = Math.max(showAt + 1, Date.now())
     publish()
     ensurePanel()
-    hostLog(`show requested (anchor ${anchor === null ? 'none' : `screen ${anchor.screen} ${anchor.fx.toFixed(2)}/${anchor.fy.toFixed(2)}`})`)
-  }
-
-  /**
-   * Read the placement a pet show request carries: which screen, and where on it.
-   * @param command - the mailbox document.
-   * @returns the anchor, or undefined when the request names none.
-   */
-  const anchorOf = (command) => {
-    const screen = Number(command.screen)
-    const fx = Number(command.fx)
-    const fy = Number(command.fy)
-    if (!Number.isInteger(screen) || screen < 0) return undefined
-    if (!Number.isFinite(fx) || !Number.isFinite(fy)) return undefined
-    return { screen, fx: Math.min(1, Math.max(0, fx)), fy: Math.min(1, Math.max(0, fy)) }
+    hostLog(`show requested (anchor ${anchor === null ? 'none' : `screen ${anchor.screen}`})`)
   }
 
   // The click channel: the panel cannot reach this process, so it leaves one file
   // behind and the Host turns it into a frame for the page.
   pollTimer = setInterval(() => {
+    const published = readJsonFile(petScreenFile)
+    if (published !== undefined && published !== null) notePetScreen(screenOf(published))
     const command = readJsonFile(commandFile)
     // A document that parsed to `null` is no command either, and reading a
     // field off it would throw inside this timer.
@@ -391,7 +413,12 @@ export function apply(ctx) {
     // much later.
     if (command.command === 'show') {
       const at = Number(command.at)
-      if (Number.isFinite(at) && Date.now() - at <= SHOW_REQUEST_TTL_MS) requestShow(anchorOf(command))
+      if (Number.isFinite(at) && Date.now() - at <= SHOW_REQUEST_TTL_MS) {
+        // The click names its screen; a request without one keeps the screen the
+        // pet last published.
+        const screen = screenOf(command)
+        requestShow(screen === undefined ? undefined : { screen })
+      }
       return
     }
     if (command.command === 'open' && typeof command.workspaceId === 'string') {

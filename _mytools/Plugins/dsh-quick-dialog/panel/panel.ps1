@@ -8,8 +8,8 @@
 # Three files are the whole protocol, and the Host owns two of them:
 #   -PanelFile   the Workspace list, the Workspace and Session in front, and a show stamp
 #   -CommandFile where a click lands; the Host relays it to the page
-#   -WindowFile  this process's own geometry and unfolded Workspaces, so a
-#                reopened panel comes back the way it was left
+#   -WindowFile  the unfolded Workspaces, so a reopened panel comes back the way
+#                it was left
 #
 # The list is one owner-drawn panel rather than a ListBox: a ListBox rebuilds
 # and repaints row by row, which reads as flicker and jumps whenever the data,
@@ -411,41 +411,30 @@ function Show-DshWindow {
 
 # ---- geometry ---------------------------------------------------------------
 
-$script:SavedLeft = $null
-$script:SavedTop = $null
-
-# The window file carries the position and the unfolded Workspaces, so a panel
-# that comes back after DSH restarts opens the way it was left. An id that is no
-# longer in the list matches nothing when the rows are rebuilt.
-function Read-WindowGeometry {
+# The window file carries the unfolded Workspaces, so a panel that comes back
+# after DSH restarts opens the way it was left. An id that is no longer in the
+# list matches nothing when the rows are rebuilt.
+function Read-WindowState {
     $state = Read-JsonFile $WindowFile
     if ($null -eq $state) { return }
-    if ($null -ne $state.left -and $null -ne $state.top) {
-        $script:SavedLeft = [int]$state.left
-        $script:SavedTop = [int]$state.top
-    }
     $script:Expanded = @{}
     foreach ($id in @($state.expanded)) {
         if (-not [string]::IsNullOrWhiteSpace([string]$id)) { $script:Expanded[[string]$id] = $true }
     }
 }
 
-function Save-WindowGeometry {
-    param([System.Windows.Forms.Form]$Form)
-    if ($Form.WindowState -ne [System.Windows.Forms.FormWindowState]::Normal) { return }
+function Save-WindowState {
     try {
         Write-JsonFile $WindowFile ([ordered]@{
-            left = $Form.Left
-            top = $Form.Top
             expanded = @($script:Expanded.Keys)
         })
     } catch {
-        Write-Log "storing the window position failed: $($_.Exception.Message)"
+        Write-Log "storing the unfolded workspaces failed: $($_.Exception.Message)"
     }
 }
 
-# The screen the pet asked for, with the fraction it named. Four screens and
-# no anchor is a show nobody placed, so the caller falls back to memory.
+# The work area of the screen the pet published. No anchor, or an index this
+# machine no longer has, leaves the caller to place the window itself.
 function Get-PlacementArea {
     if ($null -eq $script:Anchor) { return $null }
     try {
@@ -459,18 +448,15 @@ function Get-PlacementArea {
     }
 }
 
-# Center the window vertically on that screen and put it where the pet is
-# horizontally. The window size is only final once the form has autoscaled for
-# the monitor DPI, so this runs again from Load and from every show.
+# Center the window on the pet's screen, both ways, so every show lands in the
+# same place rather than following the pet around. The window size is only final
+# once the form has autoscaled for the monitor DPI, so this runs again from Load
+# and from every show.
 function Place-Panel {
     $area = Get-PlacementArea
     if ($null -eq $area) { return $false }
+    $form.Left = $area.Left + [int](($area.Width - $form.Width) / 2)
     $form.Top = $area.Top + [int](($area.Height - $form.Height) / 2)
-    $form.Left = $area.Left + [int]([double]$script:Anchor.fx * $area.Width) - [int]($form.Width / 2)
-    $lowest = $area.Left + 12
-    $highest = $area.Right - $form.Width - 12
-    if ($form.Left -lt $lowest) { $form.Left = $lowest }
-    if ($form.Left -gt $highest) { $form.Left = $highest }
     return $true
 }
 
@@ -488,7 +474,7 @@ function Fit-PanelHeight {
     $form.Height = $wanted
 }
 
-Read-WindowGeometry
+Read-WindowState
 
 # ---- window -----------------------------------------------------------------
 
@@ -909,26 +895,9 @@ function Show-Panel {
     $list.Offset = 0
     $script:SelectedIndex = -1
     Rebuild-Rows
-    # A pet request names the screen it came from and the pet's position on it as
-    # a fraction, which two processes with different DPI awareness can share. The
-    # remembered position is only for a show that names no screen.
-    $placed = Place-Panel
-    if (-not $placed) {
-        if ($null -ne $script:SavedLeft -and $null -ne $script:SavedTop) {
-            $form.Left = $script:SavedLeft
-            $form.Top = $script:SavedTop
-        } else {
-            $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-            $form.Left = $area.Left + [int](($area.Width - $form.Width) / 2)
-            $form.Top = $area.Top + [int](($area.Height - $form.Height) / 2) - 40
-        }
-    }
-    # A remembered position can belong to a monitor that is gone.
-    $visible = $false
-    foreach ($screen in [System.Windows.Forms.Screen]::AllScreens) {
-        if ($screen.WorkingArea.IntersectsWith($form.Bounds)) { $visible = $true; break }
-    }
-    if (-not $visible) {
+    # The window is centered on the screen the pet published. Without that screen
+    # the primary screen's center is the only place left.
+    if (-not (Place-Panel)) {
         $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
         $form.Left = $area.Left + [int](($area.Width - $form.Width) / 2)
         $form.Top = $area.Top + [int](($area.Height - $form.Height) / 2)
@@ -939,6 +908,8 @@ function Show-Panel {
     if ($null -ne $area) {
         Write-Log ("panel shown at " + $form.Left + "," + $form.Top + " " + $form.Width + "x" + $form.Height +
             " on screen " + $script:Anchor.screen + " (" + $area.Left + "," + $area.Top + " " + $area.Width + "x" + $area.Height + ")")
+    } else {
+        Write-Log ("panel shown at " + $form.Left + "," + $form.Top + " " + $form.Width + "x" + $form.Height + " on the primary screen")
     }
     [void][QuickDialogWin32]::SetForegroundWindow($form.Handle)
     $form.Activate()
@@ -995,7 +966,7 @@ function Toggle-ExpandRow {
     else { $script:Expanded[$WorkspaceId] = $true }
     # Stored on the click rather than only when the window closes: the panel is
     # hidden far more often than closed, and DSH can end while it is folded away.
-    Save-WindowGeometry $form
+    Save-WindowState
     Rebuild-Rows
     Ensure-SelectedVisible
 }
@@ -1314,7 +1285,7 @@ $form.add_FormClosing({
     param($sender, $event)
     if ($script:Closing) { return }
     $script:Closing = $true
-    Save-WindowGeometry $form
+    Save-WindowState
 })
 
 Read-PanelState

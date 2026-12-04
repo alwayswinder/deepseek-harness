@@ -184,13 +184,22 @@ check(shown.statusCode === 200 && after > before, 'show request reaches the pane
 
 // The pet menu asks through the same mailbox, with no page involved, and names
 // the screen it came from.
-writeFileSync(commandFile, JSON.stringify({ command: 'show', at: Date.now(), screen: 1, fx: 0.8, fy: 0.7 }))
+writeFileSync(commandFile, JSON.stringify({ command: 'show', at: Date.now(), screen: 1 }))
 await wait(600)
 const mailboxState = JSON.parse(readFileSync(panelFile, 'utf8'))
 const fromMailbox = mailboxState.showAt
 check(fromMailbox > after, 'a show request in the mailbox opens the panel')
 check(!existsSync(commandFile), 'the mailbox is cleared after a show request')
-check(mailboxState.anchor?.screen === 1 && Math.abs(mailboxState.anchor.fx - 0.8) < 1e-9, 'the pet screen reaches the panel')
+check(mailboxState.anchor?.screen === 1, 'the pet screen reaches the panel')
+
+// The pet also publishes the screen it is on between clicks, so a show opened
+// from a key rather than the menu still lands on that screen.
+const petFile = join(home, 'quick-dialog', 'pet.json')
+writeFileSync(petFile, JSON.stringify({ screen: 2, at: Date.now() }))
+await wait(600)
+const publishedState = JSON.parse(readFileSync(panelFile, 'utf8'))
+check(publishedState.anchor?.screen === 2, 'the pet screen published between shows is adopted')
+check(publishedState.showAt === fromMailbox, 'adopting a screen does not open the panel')
 
 // One that waited for a Host which was not running is stale by the time it lands.
 writeFileSync(commandFile, JSON.stringify({ command: 'show', at: Date.now() - 60_000 }))

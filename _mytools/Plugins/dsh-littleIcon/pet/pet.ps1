@@ -608,6 +608,9 @@ $SCRIPT:WindowFile = Join-Path ([System.IO.Path]::GetDirectoryName($SCRIPT:State
 # reach the page: the pet cannot touch the DSH window's content, and the page
 # cannot see this window's menu.
 $SCRIPT:CommandFile = Join-Path ([System.IO.Path]::GetDirectoryName($SCRIPT:StateFile)) 'command.json'
+# The screen the palette plugin was last told about: a broadcast is written only
+# when the pet crosses to another screen, not on every pixel of a drag.
+$SCRIPT:PublishedScreen = -1
 # A detached build records its result beside this plugin's data directory. The
 # pet watches it only while the current app is still alive: an early failure can
 # then re-enable the menu and name the log, while a later build stops this process.
@@ -4981,8 +4984,52 @@ function Restore-Position {
     Set-DefaultPosition
 }
 
+# The screen the pet's center is on, as an index into Screen.AllScreens. Two
+# processes with different DPI awareness cannot share pixel coordinates, so the
+# index is what travels: both sides enumerate the same screens in the same order.
+function Get-PetScreenIndex {
+    try {
+        $origin = $window.PointToScreen([System.Windows.Point]::new(0, 0))
+        $centerX = $origin.X + ($window.ActualWidth / 2)
+        $centerY = $origin.Y + ($window.ActualHeight / 2)
+        $screens = [System.Windows.Forms.Screen]::AllScreens
+        for ($i = 0; $i -lt $screens.Count; $i++) {
+            $bounds = $screens[$i].Bounds
+            if ($centerX -lt $bounds.Left -or $centerX -ge $bounds.Right) { continue }
+            if ($centerY -lt $bounds.Top -or $centerY -ge $bounds.Bottom) { continue }
+            return $i
+        }
+    } catch {
+        Write-Log "could not read the pet's screen: $($_.Exception.Message)"
+    }
+    # A pet straddling a boundary, or a screen list that does not contain the
+    # center, leaves the primary screen as the only answer.
+    return 0
+}
+
+# The palette plugin centers its window on the screen the pet is on, and its
+# host reads this file between clicks, so a show that names no screen of its own
+# still lands where the pet is. Both plugins share the harness home, and this
+# process's state file is two directories below it.
+function Publish-PetScreen {
+    $mailbox = Join-Path ([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($SCRIPT:StateFile))) 'quick-dialog'
+    if (-not [System.IO.Directory]::Exists($mailbox)) { return }
+    $screen = Get-PetScreenIndex
+    if ($screen -eq $SCRIPT:PublishedScreen) { return }
+    $SCRIPT:PublishedScreen = $screen
+    try {
+        Write-Json (Join-Path $mailbox 'pet.json') ([ordered]@{
+            screen = $screen
+            at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        })
+    } catch {
+        Write-Log "publishing the pet's screen failed: $($_.Exception.Message)"
+    }
+}
+
 function Save-Position {
     Write-Json $SCRIPT:PositionFile ([ordered]@{ x = [int]$window.Left; y = [int]$window.Top })
+    Publish-PetScreen
 }
 
 function Update-PetOpacity {
@@ -7168,37 +7215,16 @@ function Start-WorkspacePalette {
         Send-MenuCommand 'chat'
         return
     }
-    # Which screen the pet is on, and where on it, as fractions: two processes with
-    # different DPI awareness cannot share pixel coordinates, but they enumerate the
-    # same screens and a fraction of the working area means the same thing in both.
-    $screenIndex = 0
-    $fractionX = 0.5
-    $fractionY = 0.5
-    try {
-        $origin = $window.PointToScreen([System.Windows.Point]::new(0, 0))
-        $centerX = $origin.X + ($window.ActualWidth / 2)
-        $centerY = $origin.Y + ($window.ActualHeight / 2)
-        $screens = [System.Windows.Forms.Screen]::AllScreens
-        for ($i = 0; $i -lt $screens.Count; $i++) {
-            $bounds = $screens[$i].Bounds
-            if ($centerX -lt $bounds.Left -or $centerX -ge $bounds.Right) { continue }
-            if ($centerY -lt $bounds.Top -or $centerY -ge $bounds.Bottom) { continue }
-            $screenIndex = $i
-            $fractionX = ($centerX - $bounds.Left) / $bounds.Width
-            $fractionY = ($centerY - $bounds.Top) / $bounds.Height
-            break
-        }
-    } catch {
-        Write-Log "could not read the pet's screen: $($_.Exception.Message)"
-    }
+    # The panel is centered on the screen this process names. The index survives
+    # two processes with different DPI awareness; pixel coordinates would not.
+    $screenIndex = Get-PetScreenIndex
+    Publish-PetScreen
     Write-Json (Join-Path $mailbox 'command.json') ([ordered]@{
         command = 'show'
         at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         screen = $screenIndex
-        fx = $fractionX
-        fy = $fractionY
     })
-    Write-Log "workspace palette requested in $mailbox (screen $screenIndex at $([Math]::Round($fractionX, 2))/$([Math]::Round($fractionY, 2)))"
+    Write-Log "workspace palette requested in $mailbox (screen $screenIndex)"
 }
 
 function New-PetMenu {
@@ -8040,6 +8066,9 @@ $exStyle = [DshPet.Win32]::GetWindowLong($helper.Handle, $SCRIPT:GwlExStyle)
 [void][DshPet.Win32]::SetWindowLong($helper.Handle, $SCRIPT:GwlExStyle, $exStyle -bor 0x80)
 
 $window.Show()
+# The palette host may poll before the first click: publishing here means an
+# opening it is asked for without the pet menu still finds this screen.
+Publish-PetScreen
 $timer.Start()
 
 

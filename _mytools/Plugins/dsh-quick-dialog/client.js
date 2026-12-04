@@ -88,6 +88,13 @@ window.__ModuleLoader__.load({
      */
     function buildSnapshot(workspaces, sessions) {
       const archived = new Set(workspaces.archivedSessionIds ?? [])
+      /**
+       * Whether a Workspace has work under way right now.
+       * @param workspace - one Workspace view.
+       * @returns true when any of its conversations is running.
+       */
+      const workspaceRunning = (workspace) => workspace.sessionIds
+        .some((id) => !archived.has(id) && sessions.byId[id] !== undefined && sessions.byId[id].running === true)
       const items = workspaces.items.map((workspace) => {
         let updatedAt = Date.parse(workspace.updatedAt ?? '')
         if (!Number.isFinite(updatedAt)) updatedAt = 0
@@ -101,7 +108,9 @@ window.__ModuleLoader__.load({
           const title = typeof row.displayTitle === 'string' && row.displayTitle !== ''
             ? row.displayTitle
             : (typeof row.title === 'string' ? row.title : '')
-          recent.push({ sessionId: id, title, updatedAt: typeof at === 'number' ? at : 0 })
+          // Each conversation says whether its agent is working, so the panel can
+          // mark every one of them rather than only the one in the main view.
+          recent.push({ sessionId: id, title, updatedAt: typeof at === 'number' ? at : 0, running: row.running === true })
         }
         recent.sort((left, right) => right.updatedAt - left.updatedAt)
         return {
@@ -112,6 +121,7 @@ window.__ModuleLoader__.load({
           path: workspace.path,
           sessions: workspace.sessionIds.length,
           updatedAt,
+          running: workspaceRunning(workspace),
           recent: recent.slice(0, RECENT_LIMIT),
         }
       })
@@ -227,15 +237,19 @@ window.__ModuleLoader__.load({
         }, 'quick-dialog: open command')
 
         ctx.effect(() => {
-          const unsubscribe = ctx.workspaces.list.subscribe(schedulePublish)
+          const stopWorkspaces = ctx.workspaces.list.subscribe(schedulePublish)
+          // A conversation starting or finishing is what the panel's dots report,
+          // so the Session list is a source of change too.
+          const stopSessions = ctx.sessions.list.subscribe(schedulePublish)
           return () => {
-            unsubscribe()
+            stopWorkspaces()
+            stopSessions()
             if (publishTimer !== undefined) {
               clearTimeout(publishTimer)
               publishTimer = undefined
             }
           }
-        }, 'quick-dialog: workspace publication')
+        }, 'quick-dialog: workspace and running-state publication')
         void publish()
 
         ctx.effect(() => {

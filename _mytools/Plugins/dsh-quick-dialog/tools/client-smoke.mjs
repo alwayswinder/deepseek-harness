@@ -52,6 +52,7 @@ const disposers = []
 const starts = []
 const openings = []
 const listeners = new Set()
+const sessionListeners = new Set()
 
 const workspacesList = {
   getSnapshot: () => ({
@@ -87,6 +88,7 @@ const ctx = {
             displayTitle: 'older',
             updatedAt: Date.parse('2026-12-02T00:00:00.000Z'),
             retainedBy: { mainView: 1 },
+            running: false,
           },
           's-2': {
             id: 's-2',
@@ -94,21 +96,28 @@ const ctx = {
             displayTitle: 'newest',
             updatedAt: Date.parse('2026-11-01T00:00:00.000Z'),
             retainedBy: {},
+            running: true,
           },
           's-3': {
             id: 's-3',
             displayTitle: 'middle',
             updatedAt: Date.parse('2026-11-15T00:00:00.000Z'),
             retainedBy: {},
+            running: true,
           },
           's-4': {
             id: 's-4',
             displayTitle: 'archived',
             updatedAt: Date.parse('2026-12-03T00:00:00.000Z'),
             retainedBy: {},
+            running: true,
           },
         },
       }),
+      subscribe: (listener) => {
+        sessionListeners.add(listener)
+        return () => { sessionListeners.delete(listener) }
+      },
     },
   },
   shortcuts: {
@@ -161,6 +170,15 @@ check(
 )
 check(!body.items[0].recent.some(entry => entry.sessionId === 's-4'), 'archived conversations are left out')
 check(body.items[0].recent[0].title === 'older', 'a conversation row carries its title')
+// The dots report work, so every running conversation is marked, not just the one
+// in the main view.
+check(
+  JSON.stringify(body.items[0].recent.map(entry => [entry.sessionId, entry.running]))
+    === JSON.stringify([['s-1', false], ['s-3', true], ['s-2', true]]),
+  'each recent conversation carries whether it is running',
+)
+check(body.items[0].running === true, 'a Workspace with work under way says so')
+check(body.items[1].running === false, 'a Workspace with nothing running says so')
 
 // A click in the panel arrives as one frame and becomes one navigation.
 eventSource.onmessage?.({ data: JSON.stringify({ type: 'open-workspace', workspaceId: 'w-2' }) })
@@ -177,6 +195,12 @@ const before = fetches.length
 for (const listener of listeners) listener()
 await new Promise(resolve => setTimeout(resolve, 2300))
 check(fetches.length > before, 'a change republishes the list')
+
+// So does a conversation starting or finishing: that is what the dots show.
+const beforeSessions = fetches.length
+for (const listener of sessionListeners) listener()
+await new Promise(resolve => setTimeout(resolve, 2300))
+check(fetches.length > beforeSessions, 'a running state change republishes the list')
 
 for (const dispose of disposers) if (typeof dispose === 'function') dispose()
 

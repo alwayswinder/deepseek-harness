@@ -184,6 +184,7 @@ function sanitizeSnapshot(raw) {
       path: typeof item.path === 'string' ? item.path : '',
       sessions: Number.isFinite(item.sessions) ? Math.max(0, Math.trunc(item.sessions)) : 0,
       updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : 0,
+      running: item.running === true,
       recent: sanitizeRecent(item.recent),
     })
   }
@@ -208,6 +209,7 @@ function sanitizeRecent(raw) {
       sessionId: entry.sessionId,
       title: typeof entry.title === 'string' ? entry.title : '',
       updatedAt: Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0,
+      running: entry.running === true,
     })
     if (recent.length === RECENT_SESSIONS_PER_WORKSPACE) break
   }

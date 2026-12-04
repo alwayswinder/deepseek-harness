@@ -184,6 +184,9 @@ $script:PenPlusOnAccent = New-Object System.Drawing.Pen $script:AccentInk, 1.7
 $script:PenFolder = New-Object System.Drawing.Pen $script:Faint, 1.4
 $script:PenFolderOnAccent = New-Object System.Drawing.Pen $script:AccentInk, 1.4
 $script:PenHairline = New-Object System.Drawing.Pen $script:Hairline, 1
+# The ring around the dot of the conversation in the main view once it is idle.
+$script:PenCurrentRing = New-Object System.Drawing.Pen $script:Faint, 1.4
+$script:PenCurrentRingOnAccent = New-Object System.Drawing.Pen $script:AccentInk, 1.4
 
 $script:Items = @()
 $script:Rows = @()
@@ -205,9 +208,10 @@ $script:ShownAt = [DateTime]::MinValue
 $script:DshWindow = [IntPtr]::Zero
 $script:DshWindowPid = 0
 $script:Closing = $false
-# False until the first state read has settled, so a show stamp left in the file
-# by an earlier run does not pop the window at startup.
-$script:Started = $false
+# A show stamp older than this was answered for a panel that is gone; a fresh one
+# is a click whose answer is this window, even when that click is what started
+# this process.
+$script:ShowFreshMs = 10000
 
 # ---- helpers ----------------------------------------------------------------
 
@@ -651,6 +655,7 @@ function New-WorkspaceRow {
         expanded = $script:Expanded.ContainsKey($id)
         expandable = ($recentCount -gt 0)
         current = ($script:CurrentId -ne $null -and $id -eq [string]$script:CurrentId)
+        running = ($Item.running -eq $true)
         height = $script:WorkspaceRowHeight
     }
 }
@@ -669,6 +674,7 @@ function New-SessionRow {
         expanded = $false
         expandable = $false
         current = ($script:CurrentSessionId -ne $null -and $id -eq [string]$script:CurrentSessionId)
+        running = ($Recent.running -eq $true)
         height = $script:SessionRowHeight
     }
 }
@@ -851,9 +857,11 @@ function Read-PanelState {
     }
 
     if ($show -ne $script:LastShow) {
-        $settled = $script:Started
         $script:LastShow = $show
-        if ($settled -and $show -gt 0) { Show-Panel }
+        # The file outlives this process, so a stamp older than the click that
+        # brought the panel up says nothing about now.
+        $age = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $show
+        if ($show -gt 0 -and $age -le $script:ShowFreshMs) { Show-Panel }
     }
 }
 
@@ -1003,11 +1011,13 @@ function Draw-WorkspaceRow {
     $detailRect = New-Object System.Drawing.RectangleF($textLeft, ($Top + 32), ($chip.Width - 34 - 58), 20)
     $Graphics.DrawString([string]$Row.detail, $script:SubFont, $detailColor, $detailRect, $script:Ellipsis)
 
-    # The leading mark: a live dot for the Workspace in front, a folder outline
-    # for the rest. Both are drawn rather than loaded, so the panel ships one file.
+    # The leading mark: a live dot for a Workspace with work under way, a folder
+    # outline for the rest. Both are drawn rather than loaded, so the panel ships
+    # one file. The dot reports work, not focus, and several Workspaces can carry
+    # it at once; the Workspace in front is named by its bold title.
     $centerX = $chip.Left + 18
     $centerY = $Top + 28
-    if ($Row.current) {
+    if ($Row.running) {
         $Graphics.FillEllipse($script:BrushLive, ($centerX - 4), ($centerY - 4), 8, 8)
     } else {
         $folderPen = if ($selected) { $script:PenFolderOnAccent } else { $script:PenFolder }
@@ -1054,10 +1064,16 @@ function Draw-SessionRow {
     $stampColor = if ($selected) { $script:BrushDetailOnAccent } else { $script:BrushMuted }
     $titleFont = if ($Row.current) { $script:SessionBoldFont } else { $script:SessionFont }
 
+    # The dot reports work, so every conversation whose agent is running carries
+    # one at the same time. The conversation in the main view is named by its bold
+    # title and, while it is idle, by a ring where the dot would be.
     $markX = $chip.Left + 12
     $markY = $Top + 20
-    if ($Row.current) {
+    if ($Row.running) {
         $Graphics.FillEllipse($script:BrushLive, ($markX - 3), ($markY - 3), 6, 6)
+    } elseif ($Row.current) {
+        $ring = if ($selected) { $script:PenCurrentRingOnAccent } else { $script:PenCurrentRing }
+        $Graphics.DrawEllipse($ring, ($markX - 3), ($markY - 3), 6, 6)
     } else {
         $dot = if ($selected) { $script:BrushDetailOnAccent } else { $script:BrushFaint }
         $Graphics.FillEllipse($dot, ($markX - 2.5), ($markY - 2.5), 5, 5)
@@ -1234,9 +1250,6 @@ $form.add_FormClosing({
 })
 
 Read-PanelState
-# The first read settles the stamps a previous run left behind; only a stamp
-# that arrives after this point is a request to appear.
-$script:Started = $true
 
 # A second copy would draw a second window over the same list.
 $mutex = New-Object System.Threading.Mutex($false, 'Local\DshQuickDialogPanel')

@@ -133,6 +133,39 @@ if defined MISSING_STARTUP_FILE goto :missingBuild
 if not exist "%DSH_DESKTOP_PRIMARY_RUNTIME_DIR%\runtime.json" set "MISSING_STARTUP_FILE=%DSH_DESKTOP_PRIMARY_RUNTIME_DIR%\runtime.json"
 if defined MISSING_STARTUP_FILE goto :missingBuild
 
+rem The Web UI is a build artifact too, and an out-of-date one does not stop the
+rem app from starting: an older shell still boots, then cannot load the Client
+rem plugin rows the current Host sends, so the window opens reporting that plugin
+rem sync failed while this launcher says nothing. Warn instead of blocking, so
+rem starting an older build on purpose stays possible.
+set "WEB_DIST_INDEX=%DSH_REPO%\apps\web\dist\index.html"
+set "WEB_DIST_REVISION_FILE=%DSH_REPO%\apps\web\dist\.dsh-build-revision"
+set "WEB_DIST_PROBLEM="
+if exist "%WEB_DIST_INDEX%" goto :webDistRevision
+set "WEB_DIST_PROBLEM=apps\web\dist holds no index.html"
+goto :webDistChecked
+
+:webDistRevision
+if exist "%WEB_DIST_REVISION_FILE%" goto :webDistCompare
+set "WEB_DIST_PROBLEM=apps\web\dist holds no .dsh-build-revision"
+goto :webDistChecked
+
+:webDistCompare
+set "WEB_BUILT_REVISION="
+set /p WEB_BUILT_REVISION=<"%WEB_DIST_REVISION_FILE%"
+set "WEB_HEAD_REVISION="
+for /f "delims=" %%H in ('git -C "%DSH_REPO%" rev-parse HEAD 2^>nul') do set "WEB_HEAD_REVISION=%%H"
+if defined WEB_HEAD_REVISION if /i not "%WEB_BUILT_REVISION%"=="%WEB_HEAD_REVISION%" set "WEB_DIST_PROBLEM=apps\web\dist was built from %WEB_BUILT_REVISION%, HEAD is %WEB_HEAD_REVISION%"
+
+:webDistChecked
+if not defined WEB_DIST_PROBLEM goto :webDistReady
+echo [desktop] WARNING: the Web UI is out of date - %WEB_DIST_PROBLEM%
+echo [desktop] The window opens, but Client plugins can fail to sync.
+echo [desktop] Rebuild it with _mytools\build\build-web-safe.bat.
+echo [desktop] A full _mytools\build\build.bat also clears this warning.
+
+:webDistReady
+
 if not exist "%DESKTOP_DEVELOPMENT%" mkdir "%DESKTOP_DEVELOPMENT%"
 rem The launching cmd.exe holds the log file open for the whole life of the app it
 rem started (start-dsh-service.vbs redirects the app output there), so while an

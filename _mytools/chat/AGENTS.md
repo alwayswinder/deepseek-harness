@@ -41,6 +41,8 @@
 
 脚本 `_mytools\chat\watch-holdings.mjs` 已经写好，换对话直接调用，不要重新设计格式。
 
+换对话时先读 [_mytools\chat\会话交接.md](会话交接.md)，里面有要重建的定时任务和上次的结论。
+
 - 默认模式：输出「今日盈亏 + 涨前四 + 跌前四 + 大盘 + 特殊关注」；与该会话上一次输出完全相同就静默。
 - `--summary`：收盘小结；`--force`：跳过去重。
 - 数据：东财批量行情；持仓读 `$DSH_HOME/ths-holdings.location.json` 指向的快照。

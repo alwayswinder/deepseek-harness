@@ -690,6 +690,7 @@ assert.equal(labels.RestartDsh, '重启 DSH', 'the menu entry that ends DSH and 
 assert.equal(labels.UpdateDsh, '更新 DSH', 'the menu entry that builds the current checkout')
 assert.equal(labels.QuickAccess, '快速访问', 'the menu entry that opens the folder panel')
 assert.equal(labels.Chat, '对话', 'the menu entry that opens the chat')
+assert.equal(labels.Workspaces, '工作区', 'the menu entry that opens the workspace palette')
 assert.equal(labels.AlertNotice, '有任务在等你回答，点桌宠回到 DSH', 'the reminder for a question nobody has seen')
 assert.equal(labels.Settings, '桌宠设置', 'the menu entry that opens the plugin settings page')
 assert.equal(labels.Games, '小游戏', 'the menu entry the mini games hang under')
@@ -707,7 +708,7 @@ assert.equal(labels.MusicPlay, '开始', 'the music entry that starts playing')
 assert.equal(labels.MusicPause, '暂停', 'the music entry that pauses')
 assert.equal(labels.MusicNext, '换歌', 'the music entry that steps to the next song')
 assert.equal(labels.System, '系统', 'the menu entry the DSH lifecycle entries hang under')
-for (const key of ['PetName', 'Chat', 'AlertNotice', 'Git',
+for (const key of ['PetName', 'Chat', 'Workspaces', 'AlertNotice', 'Git',
   'QuickAccess', 'QuickAccessHint', 'QuickAccessCurrent', 'QuickAccessOpen',
   'QuickAccessPick', 'QuickAccessPickShort', 'QuickAccessPickTitle', 'QuickAccessClear',
   'QuickAccessNoCwd', 'QuickAccessFailed',
@@ -813,15 +814,16 @@ assert.match(petSource, /Add-PetMenuItem \$menu\.Items \$SCRIPT:Labels\.QuickAcc
 // so nothing has to happen before it, and a menu that buries it under the entries
 // the page carries out would hide the pet's own capability.
 assert.ok(petSource.indexOf("Add-PetMenuItem $menu.Items $SCRIPT:Labels.QuickAccess 'folder'")
-  < petSource.indexOf("Add-PetMenuItem $menu.Items $SCRIPT:Labels.Chat 'chat'"),
+  < petSource.indexOf("Add-PetMenuItem $menu.Items $SCRIPT:Labels.Workspaces 'chat'"),
   'quick access must be the first row of the pet menu')
-// The chat, the repository of the Session in front, and the capture sit together
-// under it: those are what a person reaches for while reading a conversation, and
-// the list of configured sites belongs below them rather than between them.
+// The workspace palette, the repository of the Session in front, and the capture
+// sit together under it: those are what a person reaches for while reading a
+// conversation, and the list of configured sites belongs below them rather than
+// between them.
 const rowAt = (row) => petSource.indexOf(row)
-assert.ok(rowAt("Add-PetMenuItem $menu.Items $SCRIPT:Labels.Chat 'chat'")
+assert.ok(rowAt("Add-PetMenuItem $menu.Items $SCRIPT:Labels.Workspaces 'chat'")
   < rowAt("Add-PetMenuItem $menu.Items $SCRIPT:Labels.Git 'git'"),
-  'the Git page must come right under the chat entry')
+  'the Git page must come right under the workspace entry')
 assert.ok(rowAt("Add-PetMenuItem $menu.Items $SCRIPT:Labels.Git 'git'")
   < rowAt("Add-PetMenuItem $menu.Items $SCRIPT:Labels.Shot 'camera'"),
   'and the capture right under the Git page')
@@ -1497,8 +1499,8 @@ if (process.platform === 'win32') {
   assert.ok(menuCard !== null, 'the menu probe must report the card it laid out')
   const menuRows = [...menuProbe.stdout.matchAll(/menu-row: (.+)\|(\d+)\|(\d+)\|(True|False)/g)]
   assert.ok(menuRows.length >= 8, 'the probe must report every row of the menu')
-  assert.deepEqual(menuRows.slice(0, 4).map((row) => row[1]), ['快速访问', '对话', 'Git 改动', '截图'],
-    'the menu opens with the panel, the chat, the Git page, and the capture, in that order')
+  assert.deepEqual(menuRows.slice(0, 4).map((row) => row[1]), ['快速访问', '工作区', 'Git 改动', '截图'],
+    'the menu opens with the panel, the workspace palette, the Git page, and the capture, in that order')
   assert.equal(new Set(menuRows.map((row) => row[2])).size, 1, 'every row is as wide as the others')
   const rowGap = Number(menuCard[1]) - Number(menuRows[0][2])
   assert.ok(rowGap >= 0 && rowGap <= 16,

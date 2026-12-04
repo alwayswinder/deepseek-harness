@@ -1,0 +1,31 @@
+{
+  "name": "@local/dsh-quick-dialog",
+  "description": "DSH 快速对话 — 一个独立于 DSH 窗口的工作区快捷面板：由桌宠右键菜单的「工作区」项唤出，列出全部工作区，点一下就在该工作区里开一段新对话，并把 DSH 唤到前台。A standalone Workspace palette for DSH: the desktop pet's Workspaces entry floats it, and picking a Workspace starts a new conversation there.",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "panel",
+    "tools",
+    "README.md"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  }
+}

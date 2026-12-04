@@ -710,6 +710,7 @@ function Get-Labels {
     $fallback = [ordered]@{
         PetName               = 'DSH pet'
         Chat                  = 'Chat'
+        Workspaces            = 'Workspaces'
         AlertNotice           = 'A task is waiting for your answer. Click the pet to return to DSH.'
         Git                   = 'Git changes'
         QuickAccess           = 'Quick access'
@@ -7152,6 +7153,54 @@ function Exit-Pet {
     try { $app.Shutdown() } catch { }
 }
 
+function Start-WorkspacePalette {
+    # The palette belongs to another plugin, so this process asks for it rather
+    # than drawing it: one file in $DSH_HOME/quick-dialog, which that plugin's
+    # Host polls. Both plugins sit under the same harness home, and this
+    # process's own state file is two directories below it.
+    $dshHome = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($SCRIPT:StateFile))
+    $mailbox = Join-Path $dshHome 'quick-dialog'
+    if (-not [System.IO.Directory]::Exists($mailbox)) {
+        # A machine without the palette keeps the old destination: a dead row
+        # would be worse than a familiar one.
+        Write-Log 'workspace palette not installed; falling back to the chat site'
+        Show-DshWindow
+        Send-MenuCommand 'chat'
+        return
+    }
+    # Which screen the pet is on, and where on it, as fractions: two processes with
+    # different DPI awareness cannot share pixel coordinates, but they enumerate the
+    # same screens and a fraction of the working area means the same thing in both.
+    $screenIndex = 0
+    $fractionX = 0.5
+    $fractionY = 0.5
+    try {
+        $origin = $window.PointToScreen([System.Windows.Point]::new(0, 0))
+        $centerX = $origin.X + ($window.ActualWidth / 2)
+        $centerY = $origin.Y + ($window.ActualHeight / 2)
+        $screens = [System.Windows.Forms.Screen]::AllScreens
+        for ($i = 0; $i -lt $screens.Count; $i++) {
+            $bounds = $screens[$i].Bounds
+            if ($centerX -lt $bounds.Left -or $centerX -ge $bounds.Right) { continue }
+            if ($centerY -lt $bounds.Top -or $centerY -ge $bounds.Bottom) { continue }
+            $screenIndex = $i
+            $fractionX = ($centerX - $bounds.Left) / $bounds.Width
+            $fractionY = ($centerY - $bounds.Top) / $bounds.Height
+            break
+        }
+    } catch {
+        Write-Log "could not read the pet's screen: $($_.Exception.Message)"
+    }
+    Write-Json (Join-Path $mailbox 'command.json') ([ordered]@{
+        command = 'show'
+        at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        screen = $screenIndex
+        fx = $fractionX
+        fy = $fractionY
+    })
+    Write-Log "workspace palette requested in $mailbox (screen $screenIndex at $([Math]::Round($fractionX, 2))/$([Math]::Round($fractionY, 2)))"
+}
+
 function New-PetMenu {
     # The plugin's only menu surface: a right-click on the pet. The panel this
     # process draws itself leads, then what the person reaches for next - the chat
@@ -7187,14 +7236,16 @@ function New-PetMenu {
             try { Show-PetNotice $SCRIPT:Labels.QuickAccessFailed $_.Exception.Message } catch { }
         }
     })
-    $chatItem = Add-PetMenuItem $menu.Items $SCRIPT:Labels.Chat 'chat'
-    $chatItem.add_Click({
+    # The workspace palette stands where the chat site used to: this menu is where
+    # a conversation starts, and a conversation starts in a Workspace. The palette
+    # is another plugin's window rather than this process's, so the row only leaves
+    # a request in that plugin's mailbox; without the plugin it keeps the old
+    # destination instead of going dead.
+    $workspacesItem = Add-PetMenuItem $menu.Items $SCRIPT:Labels.Workspaces 'chat'
+    $workspacesItem.add_Click({
         try {
-            # The page opens the site in its own Browser tab, so DSH has to be on
-            # screen first: a tab opened in a hidden window is a tab nobody sees.
-            Show-DshWindow
-            Send-MenuCommand 'chat'
-        } catch { Write-Log $_.Exception.Message }
+            Start-WorkspacePalette
+        } catch { Write-Log "opening the workspace palette failed: $($_.Exception.Message)" }
     })
     # The Git page is the plugin's own tab type, so unlike Chat it needs nothing
     # shipped besides the right Sidebar; the page reads the repository of whatever

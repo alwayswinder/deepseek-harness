@@ -1,0 +1,30 @@
+{
+  "zh": {
+    "Title": "快速对话",
+    "Filter": "筛选工作区或对话…",
+    "Hint": "点击选中 · 再点展开 · ＋ 新对话 · Space 展开选中",
+    "Empty": "还没有工作区",
+    "NoMatch": "没有匹配的工作区",
+    "Sessions": "{0} 个会话",
+    "Untitled": "未命名对话",
+    "JustNow": "刚刚",
+    "Minutes": "{0} 分钟前",
+    "Hours": "{0} 小时前",
+    "Days": "{0} 天前",
+    "Never": "没有活动记录"
+  },
+  "en": {
+    "Title": "Quick dialog",
+    "Filter": "Filter workspaces or conversations...",
+    "Hint": "Click select · click again unfold · + new chat · Space unfold",
+    "Empty": "No workspaces yet",
+    "NoMatch": "No matching workspace",
+    "Sessions": "{0} sessions",
+    "Untitled": "Untitled conversation",
+    "JustNow": "just now",
+    "Minutes": "{0} min ago",
+    "Hours": "{0} h ago",
+    "Days": "{0} d ago",
+    "Never": "no activity"
+  }
+}

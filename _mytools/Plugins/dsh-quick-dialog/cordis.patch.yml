@@ -1,0 +1,7 @@
+# quick-dialog bundle patch: one host row mounting the plugin package. The host
+# half owns the panel process and the three files both sides agree on; the panel
+# is a separate PowerShell/WinForms window (panel/panel.ps1), so it outlives the
+# DSH window being tucked away.
+- insert:
+    - id: quick-dialog
+      name: '@local/dsh-quick-dialog'

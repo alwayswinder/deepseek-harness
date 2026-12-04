@@ -8,7 +8,8 @@
 # Three files are the whole protocol, and the Host owns two of them:
 #   -PanelFile   the Workspace list, the Workspace and Session in front, and a show stamp
 #   -CommandFile where a click lands; the Host relays it to the page
-#   -WindowFile  this process's own geometry, so a reopened panel lands where it was
+#   -WindowFile  this process's own geometry and unfolded Workspaces, so a
+#                reopened panel comes back the way it was left
 #
 # The list is one owner-drawn panel rather than a ListBox: a ListBox rebuilds
 # and repaints row by row, which reads as flicker and jumps whenever the data,
@@ -150,7 +151,8 @@ $script:PlusHalo = [System.Drawing.Color]::FromArgb(232, 236, 244)
 $script:PlusHaloOnAccent = [System.Drawing.Color]::FromArgb(58, 255, 255, 255)
 $script:ScrollThumb = [System.Drawing.Color]::FromArgb(96, 176, 182, 194)
 
-$script:PanelWidth = 460
+# Wide enough for a Workspace title, its path and the activity stamp on one row.
+$script:PanelWidth = 540
 $script:PanelHeight = 566
 $script:WorkspaceRowHeight = 56
 $script:SessionRowHeight = 40
@@ -397,6 +399,9 @@ function Show-DshWindow {
 $script:SavedLeft = $null
 $script:SavedTop = $null
 
+# The window file carries the position and the unfolded Workspaces, so a panel
+# that comes back after DSH restarts opens the way it was left. An id that is no
+# longer in the list matches nothing when the rows are rebuilt.
 function Read-WindowGeometry {
     $state = Read-JsonFile $WindowFile
     if ($null -eq $state) { return }
@@ -404,13 +409,21 @@ function Read-WindowGeometry {
         $script:SavedLeft = [int]$state.left
         $script:SavedTop = [int]$state.top
     }
+    $script:Expanded = @{}
+    foreach ($id in @($state.expanded)) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$id)) { $script:Expanded[[string]$id] = $true }
+    }
 }
 
 function Save-WindowGeometry {
     param([System.Windows.Forms.Form]$Form)
     if ($Form.WindowState -ne [System.Windows.Forms.FormWindowState]::Normal) { return }
     try {
-        Write-JsonFile $WindowFile ([ordered]@{ left = $Form.Left; top = $Form.Top })
+        Write-JsonFile $WindowFile ([ordered]@{
+            left = $Form.Left
+            top = $Form.Top
+            expanded = @($script:Expanded.Keys)
+        })
     } catch {
         Write-Log "storing the window position failed: $($_.Exception.Message)"
     }
@@ -867,8 +880,9 @@ function Read-PanelState {
 
 # ---- behaviour --------------------------------------------------------------
 
+# The unfolded set survives a reopen: it is read from the window file when this
+# process starts and only an explicit click or Space changes it.
 function Show-Panel {
-    $script:Expanded = @{}
     $search.Text = ''
     $placeholder.Visible = $true
     if ($script:LastFitCount -ne $script:Items.Count) {
@@ -963,6 +977,9 @@ function Toggle-ExpandRow {
     if ([string]::IsNullOrWhiteSpace($WorkspaceId)) { return }
     if ($script:Expanded.ContainsKey($WorkspaceId)) { $script:Expanded.Remove($WorkspaceId) }
     else { $script:Expanded[$WorkspaceId] = $true }
+    # Stored on the click rather than only when the window closes: the panel is
+    # hidden far more often than closed, and DSH can end while it is folded away.
+    Save-WindowGeometry $form
     Rebuild-Rows
     Ensure-SelectedVisible
 }

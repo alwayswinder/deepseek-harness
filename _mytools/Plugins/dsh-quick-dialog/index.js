@@ -37,6 +37,22 @@ const SNAPSHOT_MAX_BYTES = 256 * 1024
 /** Recent conversations each Workspace carries, and the panel lists under it. */
 const RECENT_SESSIONS_PER_WORKSPACE = 3
 
+/**
+ * The dot states the panel draws, in the order the sidebar gives them
+ * precedence. A value outside this set is a page build that says something the
+ * panel cannot draw, and reads as idle.
+ */
+const DOT_STATES = new Set(['attention', 'running', 'failed', 'unread', 'idle'])
+
+/**
+ * Settle one row's dot state.
+ * @param value - the state the page published.
+ * @returns a drawable state.
+ */
+function dotState(value) {
+  return typeof value === 'string' && DOT_STATES.has(value) ? value : 'idle'
+}
+
 /** How often the command file is checked; the panel writes it on every click. */
 const COMMAND_POLL_MS = 200
 
@@ -184,7 +200,7 @@ function sanitizeSnapshot(raw) {
       path: typeof item.path === 'string' ? item.path : '',
       sessions: Number.isFinite(item.sessions) ? Math.max(0, Math.trunc(item.sessions)) : 0,
       updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : 0,
-      running: item.running === true,
+      state: dotState(item.state),
       recent: sanitizeRecent(item.recent),
     })
   }
@@ -209,7 +225,7 @@ function sanitizeRecent(raw) {
       sessionId: entry.sessionId,
       title: typeof entry.title === 'string' ? entry.title : '',
       updatedAt: Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0,
-      running: entry.running === true,
+      state: dotState(entry.state),
     })
     if (recent.length === RECENT_SESSIONS_PER_WORKSPACE) break
   }

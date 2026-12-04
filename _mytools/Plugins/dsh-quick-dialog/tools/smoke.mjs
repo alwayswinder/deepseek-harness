@@ -101,12 +101,12 @@ const snapshot = {
       path: 'E:\\AI\\DSH',
       sessions: 12,
       updatedAt: Date.now(),
-      running: true,
+      state: 'running',
       recent: [
-        { sessionId: 's-1', title: 'first', updatedAt: 3000, running: false },
-        { sessionId: 's-2', title: 'second', updatedAt: 2000, running: true },
-        { sessionId: 's-3', title: 'third', updatedAt: 1000, running: 'yes' },
-        { sessionId: 's-4', title: 'fourth', updatedAt: 500 },
+        { sessionId: 's-1', title: 'first', updatedAt: 3000, state: 'unread' },
+        { sessionId: 's-2', title: 'second', updatedAt: 2500, state: 'failed' },
+        { sessionId: 's-3', title: 'third', updatedAt: 2000, state: 'bogus' },
+        { sessionId: 's-4', title: 'fourth', updatedAt: 500, state: 'attention' },
         { title: 'no id' },
         'not an object',
       ],
@@ -128,12 +128,12 @@ check(state.currentWorkspaceId === 'w-2', 'current workspace published')
 check(state.currentSessionId === 's-2', 'the Session in front is published')
 check(state.items[0].recent.length === 3, 'each Workspace carries three recent conversations')
 check(state.items[0].recent[0].sessionId === 's-1', 'recent conversations keep the published order')
-check(state.items[0].running === true, 'a Workspace with work under way keeps the flag')
-check(state.items[0].recent[0].running === false, 'an idle conversation keeps the flag')
-check(state.items[0].recent[1].running === true, 'a running conversation keeps the flag')
-check(state.items[0].recent[2].running === false, 'a flag that is not a boolean reads as idle')
+check(state.items[0].state === 'running', 'a Workspace keeps a drawable dot state')
+check(state.items[0].recent[0].state === 'unread', 'an unread completion keeps its state')
+check(state.items[0].recent[1].state === 'failed', 'a failed completion keeps its state')
+check(state.items[0].recent[2].state === 'idle', 'a state the panel cannot draw reads as idle')
 check(state.items[1].recent.length === 0, 'a Workspace without recent conversations carries an empty list')
-check(state.items[1].running === false, 'a Workspace that never sent the flag reads as idle')
+check(state.items[1].state === 'idle', 'a Workspace that never sent a state reads as idle')
 
 // The Desktop page sends the same list in the query, because a request body does
 // not survive its protocol forwarder.

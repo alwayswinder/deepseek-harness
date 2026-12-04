@@ -45,7 +45,10 @@ check(loadSpec.id === '@local/dsh-quick-dialog', 'bundle id is the package name'
 
 const plugin = loadSpec.factory(() => { throw new Error('this half requires no platform module') })
 check(typeof plugin.apply === 'function', 'factory exports apply')
-check(plugin.inject.includes('uiWorkspace') && plugin.inject.includes('shortcuts'), 'inject names the services it uses')
+check(
+  ['uiWorkspace', 'shortcuts', 'uiSession', 'uiSession.sessionStatus'].every(name => plugin.inject.includes(name)),
+  'inject names the services it uses',
+)
 
 const registered = []
 const disposers = []
@@ -53,6 +56,16 @@ const starts = []
 const openings = []
 const listeners = new Set()
 const sessionListeners = new Set()
+const statusListeners = new Set()
+
+// The status table is what makes a dot more than "running": a pending request,
+// an unread completion, and a failed one all live here.
+const statuses = new Map([
+  ['s-1', { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+  ['s-2', { running: true, pendingInteraction: undefined, completionUnread: false, completionFailed: false }],
+  ['s-3', { running: true, pendingInteraction: 'question', completionUnread: false, completionFailed: false }],
+  ['s-6', { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: true }],
+])
 
 const workspacesList = {
   getSnapshot: () => ({
@@ -61,10 +74,13 @@ const workspacesList = {
         workspaceId: 'w-1',
         title: 'DSH',
         path: 'E:\\AI\\DSH',
-        sessionIds: ['s-1', 's-2', 's-3', 's-4'],
+        sessionIds: ['s-1', 's-2', 's-3', 's-7', 's-4', 's-5'],
         updatedAt: '2026-12-01T00:00:00.000Z',
       },
       { workspaceId: 'w-2', title: '', path: 'E:\\Unreal\\CitySample', sessionIds: [], updatedAt: '' },
+      { workspaceId: 'w-3', title: 'Failed', path: 'E:\\AI\\Failed', sessionIds: ['s-6'], updatedAt: '' },
+      // Only a blank conversation: nothing to count, nothing to unfold.
+      { workspaceId: 'w-4', title: 'Scratch', path: 'E:\\AI\\Scratch', sessionIds: ['s-8'], updatedAt: '' },
     ],
     archivedSessionIds: ['s-4'],
     pinnedSessionIds: [],
@@ -80,13 +96,13 @@ const ctx = {
   sessions: {
     list: {
       getSnapshot: () => ({
-        ids: ['s-1', 's-2', 's-3'],
+        ids: ['s-1', 's-2', 's-3', 's-5', 's-6', 's-7', 's-8'],
         byId: {
           's-1': {
             id: 's-1',
             title: 'older',
             displayTitle: 'older',
-            updatedAt: Date.parse('2026-12-02T00:00:00.000Z'),
+            updatedAt: Date.parse('2026-12-01T00:00:00.000Z'),
             retainedBy: { mainView: 1 },
             running: false,
           },
@@ -94,29 +110,70 @@ const ctx = {
             id: 's-2',
             title: 'newest',
             displayTitle: 'newest',
-            updatedAt: Date.parse('2026-11-01T00:00:00.000Z'),
+            updatedAt: Date.parse('2026-12-03T00:00:00.000Z'),
             retainedBy: {},
             running: true,
           },
           's-3': {
             id: 's-3',
             displayTitle: 'middle',
-            updatedAt: Date.parse('2026-11-15T00:00:00.000Z'),
+            updatedAt: Date.parse('2026-12-02T00:00:00.000Z'),
             retainedBy: {},
             running: true,
           },
           's-4': {
             id: 's-4',
             displayTitle: 'archived',
-            updatedAt: Date.parse('2026-12-03T00:00:00.000Z'),
+            updatedAt: Date.parse('2026-12-10T00:00:00.000Z'),
             retainedBy: {},
             running: true,
+          },
+          's-5': {
+            id: 's-5',
+            displayTitle: 'read',
+            updatedAt: Date.parse('2026-11-01T00:00:00.000Z'),
+            retainedBy: {},
+            running: false,
+          },
+          's-6': {
+            id: 's-6',
+            displayTitle: 'failed',
+            updatedAt: Date.parse('2026-12-01T00:00:00.000Z'),
+            retainedBy: {},
+            running: false,
+          },
+          // Blank Sessions hold no conversation yet: recent activity, but not a
+          // conversation any row may count or list.
+          's-7': {
+            id: 's-7',
+            displayTitle: 'blank',
+            updatedAt: Date.parse('2026-12-09T00:00:00.000Z'),
+            retainedBy: {},
+            running: false,
+            blank: true,
+          },
+          's-8': {
+            id: 's-8',
+            displayTitle: 'blank',
+            updatedAt: Date.parse('2026-12-05T00:00:00.000Z'),
+            retainedBy: {},
+            running: false,
+            blank: true,
           },
         },
       }),
       subscribe: (listener) => {
         sessionListeners.add(listener)
         return () => { sessionListeners.delete(listener) }
+      },
+    },
+  },
+  uiSession: {
+    sessionStatus: {
+      getSnapshot: () => statuses,
+      subscribe: (listener) => {
+        statusListeners.add(listener)
+        return () => { statusListeners.delete(listener) }
       },
     },
   },
@@ -130,6 +187,9 @@ const ctx = {
     startSession: (workspaceId) => { starts.push(workspaceId) },
     openSession: (sessionId) => { openings.push(sessionId) },
   },
+  // Strict service read, as Cordis exposes it: `uiSession.sessionStatus` is its
+  // own service, so the plugin reads it here instead of injecting it.
+  get: (name) => name === 'uiSession.sessionStatus' ? ctx.uiSession.sessionStatus : undefined,
   effect: (fn) => {
     const dispose = fn()
     disposers.push(dispose)
@@ -156,29 +216,38 @@ check(publish !== undefined, 'a snapshot is published on load')
 const inline = publish === undefined ? null : new URL(publish.url, 'http://localhost').searchParams.get('data')
 check(inline !== null && inline !== undefined, 'the snapshot travels in the query')
 const body = inline === null || inline === undefined ? { items: [] } : JSON.parse(inline)
-check(body.items.length === 2, 'every Workspace published')
+check(body.items.length === 4, 'every Workspace published')
 check(body.items[0].workspaceId === 'w-1', 'Workspace ids carried')
-check(body.items[0].sessions === 4, 'member count carried')
-check(body.items[0].updatedAt === Date.parse('2026-12-02T00:00:00.000Z'), 'recency comes from the newest member')
+// s-4 is archived and s-1 is the main view's blank: four conversations remain
+// of the six members the Workspace stores (s-4 archived, s-7 blank).
+check(body.items[0].sessions === 4, 'the count is what the panel would list')
+// The newest member is the archived s-4; the newest conversation activity is
+// the blank s-7. Recency follows the latter and skips the former.
+check(body.items[0].updatedAt === Date.parse('2026-12-09T00:00:00.000Z'), 'recency skips archived members only')
 check(body.items[1].title === 'CitySample', 'a nameless Workspace is titled by its directory')
 check(body.currentWorkspaceId === 'w-1', 'the Workspace in front is named')
 check(body.currentSessionId === 's-1', 'the Session in front is named')
 check(body.items[0].recent.length === 3, 'three recent conversations per Workspace')
 check(
-  JSON.stringify(body.items[0].recent.map(entry => entry.sessionId)) === JSON.stringify(['s-1', 's-3', 's-2']),
+  JSON.stringify(body.items[0].recent.map(entry => entry.sessionId)) === JSON.stringify(['s-2', 's-3', 's-1']),
   'recent conversations are ordered by activity',
 )
 check(!body.items[0].recent.some(entry => entry.sessionId === 's-4'), 'archived conversations are left out')
-check(body.items[0].recent[0].title === 'older', 'a conversation row carries its title')
-// The dots report work, so every running conversation is marked, not just the one
-// in the main view.
+check(!body.items[0].recent.some(entry => entry.sessionId === 's-7'), 'a blank conversation is left out')
+check(body.items[0].recent[0].title === 'newest', 'a conversation row carries its title')
+// The dots report the sidebar's state, so a running conversation, a pending
+// request, and an unread completion stay distinguishable.
 check(
-  JSON.stringify(body.items[0].recent.map(entry => [entry.sessionId, entry.running]))
-    === JSON.stringify([['s-1', false], ['s-3', true], ['s-2', true]]),
-  'each recent conversation carries whether it is running',
+  JSON.stringify(body.items[0].recent.map(entry => [entry.sessionId, entry.state]))
+    === JSON.stringify([['s-2', 'running'], ['s-3', 'attention'], ['s-1', 'unread']]),
+  'each recent conversation carries its dot state',
 )
-check(body.items[0].running === true, 'a Workspace with work under way says so')
-check(body.items[1].running === false, 'a Workspace with nothing running says so')
+check(body.items[0].state === 'attention', 'a Workspace reports the highest state among its conversations')
+check(body.items[1].state === 'idle', 'a Workspace with nothing to report says so')
+check(body.items[2].state === 'failed', 'a failed unread completion survives into the Workspace state')
+check(body.items[3].sessions === 0, 'a blank conversation is not a conversation')
+check(body.items[3].recent.length === 0, 'a blank conversation is not listed')
+check(body.items[3].state === 'idle', 'a Workspace holding only a blank has nothing to report')
 
 // A click in the panel arrives as one frame and becomes one navigation.
 eventSource.onmessage?.({ data: JSON.stringify({ type: 'open-workspace', workspaceId: 'w-2' }) })
@@ -201,6 +270,12 @@ const beforeSessions = fetches.length
 for (const listener of sessionListeners) listener()
 await new Promise(resolve => setTimeout(resolve, 2300))
 check(fetches.length > beforeSessions, 'a running state change republishes the list')
+
+// Reading a conversation clears its reminder without touching either list.
+const beforeStatus = fetches.length
+for (const listener of statusListeners) listener()
+await new Promise(resolve => setTimeout(resolve, 2300))
+check(fetches.length > beforeStatus, 'a status change republishes the list')
 
 for (const dispose of disposers) if (typeof dispose === 'function') dispose()
 

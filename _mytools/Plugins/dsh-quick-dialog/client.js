@@ -29,6 +29,27 @@ window.__ModuleLoader__.load({
     const COMMAND_ID = 'quick-dialog.open'
     /** Recent conversations the panel lists under each Workspace. */
     const RECENT_LIMIT = 3
+    /**
+     * Which state wins when a Workspace aggregates its conversations, matching
+     * the sidebar: a pending request outranks live work, which outranks a
+     * completion reminder.
+     */
+    const STATE_RANK = { attention: 4, running: 3, failed: 2, unread: 1, idle: 0 }
+
+    /**
+     * Read one conversation's dot state with the sidebar's precedence.
+     * @param status - the Session status row, when the status table knows it.
+     * @param rowRunning - the list row's running flag, used before a status baseline exists.
+     * @returns 'attention', 'running', 'failed', 'unread', or 'idle'.
+     */
+    function stateOf(status, rowRunning) {
+      if (status !== undefined && status.pendingInteraction !== undefined) return 'attention'
+      if ((status === undefined ? rowRunning : status.running ?? rowRunning) === true) return 'running'
+      if (status !== undefined && status.completionUnread === true) {
+        return status.completionFailed === true ? 'failed' : 'unread'
+      }
+      return 'idle'
+    }
 
     /**
      * Whether this page is showing Chinese, for the one string this half owns.
@@ -78,39 +99,63 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Whether a conversation is one the panel may list and count. A blank
+     * Session holds no conversation yet: it is the Workspace's provisional New
+     * Session row, and the panel starts one from the Workspace row instead.
+     * @param row - the Session list row.
+     * @returns true for a conversation the panel shows.
+     */
+    function listable(row) {
+      return row.blank !== true
+    }
+
+    /**
      * Project the Workspace Controller into the flat list the panel renders.
      * Recency comes from the members' `updatedAt`, so a Workspace with no stored
      * timestamp still sorts by what happened in it last. Each row also carries the
-     * recently active conversations the panel unfolds under it.
+     * recently active conversations the panel unfolds under it, and its count is
+     * the number of conversations it would list, so a blank Session cannot make
+     * a Workspace claim conversations it never had.
      * @param workspaces - the Workspace list snapshot.
      * @param sessions - the Session list snapshot.
+     * @param statuses - Session UI status by identity, when the status table has a snapshot.
      * @returns the snapshot body the Host publishes to the panel.
      */
-    function buildSnapshot(workspaces, sessions) {
+    function buildSnapshot(workspaces, sessions, statuses) {
       const archived = new Set(workspaces.archivedSessionIds ?? [])
-      /**
-       * Whether a Workspace has work under way right now.
-       * @param workspace - one Workspace view.
-       * @returns true when any of its conversations is running.
-       */
-      const workspaceRunning = (workspace) => workspace.sessionIds
-        .some((id) => !archived.has(id) && sessions.byId[id] !== undefined && sessions.byId[id].running === true)
+      const currentSessionId = mainViewSessionId(sessions)
       const items = workspaces.items.map((workspace) => {
         let updatedAt = Date.parse(workspace.updatedAt ?? '')
         if (!Number.isFinite(updatedAt)) updatedAt = 0
-        const recent = []
+        const listed = []
+        // Archived members are neither activity nor conversations, as in the
+        // sidebar. A blank one is activity even when the panel does not list it:
+        // starting a new conversation here just touched this Workspace.
         for (const id of workspace.sessionIds) {
           const row = sessions.byId[id]
-          // An archived conversation is not one the panel should offer to open.
           if (row === undefined || archived.has(id)) continue
           const at = row.updatedAt
           if (typeof at === 'number' && at > updatedAt) updatedAt = at
+          if (!listable(row)) continue
+          listed.push(row)
+        }
+        const recent = []
+        let state = 'idle'
+        for (const row of listed) {
           const title = typeof row.displayTitle === 'string' && row.displayTitle !== ''
             ? row.displayTitle
             : (typeof row.title === 'string' ? row.title : '')
-          // Each conversation says whether its agent is working, so the panel can
-          // mark every one of them rather than only the one in the main view.
-          recent.push({ sessionId: id, title, updatedAt: typeof at === 'number' ? at : 0, running: row.running === true })
+          // Each conversation reports the same state the sidebar's dot does, so
+          // the panel distinguishes live work, a pending request, and a
+          // completion nobody has read yet.
+          const rowState = stateOf(statuses?.get(row.id), row.running === true)
+          if (STATE_RANK[rowState] > STATE_RANK[state]) state = rowState
+          recent.push({
+            sessionId: row.id,
+            title,
+            updatedAt: typeof row.updatedAt === 'number' ? row.updatedAt : 0,
+            state: rowState,
+          })
         }
         recent.sort((left, right) => right.updatedAt - left.updatedAt)
         return {
@@ -119,13 +164,12 @@ window.__ModuleLoader__.load({
             ? workspace.title
             : baseName(workspace.path),
           path: workspace.path,
-          sessions: workspace.sessionIds.length,
+          sessions: listed.length,
           updatedAt,
-          running: workspaceRunning(workspace),
+          state,
           recent: recent.slice(0, RECENT_LIMIT),
         }
       })
-      const currentSessionId = mainViewSessionId(sessions)
       return {
         items,
         currentWorkspaceId: owningWorkspaceId(workspaces.items, currentSessionId),
@@ -135,7 +179,7 @@ window.__ModuleLoader__.load({
 
     const plugin = {
       name: 'quick-dialog-client',
-      inject: ['workspaces', 'sessions', 'shortcuts', 'uiWorkspace'],
+      inject: ['workspaces', 'sessions', 'shortcuts', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace'],
       /**
        * Register the command and the two channels.
        * @param ctx - client root context with the injected services.
@@ -148,7 +192,14 @@ window.__ModuleLoader__.load({
          * @returns completion of the Host write.
          */
         const publish = async () => {
-          const body = buildSnapshot(ctx.workspaces.list.getSnapshot(), ctx.sessions.list.getSnapshot())
+          const body = buildSnapshot(
+            ctx.workspaces.list.getSnapshot(),
+            ctx.sessions.list.getSnapshot(),
+            // The status table is its own Cordis service, provided by
+            // ui-session-status and injected above: the live work, a pending
+            // request, and the unread completion marks all come from here.
+            ctx.get('uiSession.sessionStatus')?.getSnapshot(),
+          )
           try {
             // The list travels in the query, not a request body: the Desktop page
             // runs on `dsh-app://app/`, and a request body through its protocol
@@ -241,15 +292,19 @@ window.__ModuleLoader__.load({
           // A conversation starting or finishing is what the panel's dots report,
           // so the Session list is a source of change too.
           const stopSessions = ctx.sessions.list.subscribe(schedulePublish)
+          // Reading a conversation clears its reminder without touching either
+          // list, so the status table drives that repaint as well.
+          const stopStatus = ctx.get('uiSession.sessionStatus')?.subscribe(schedulePublish) ?? (() => {})
           return () => {
             stopWorkspaces()
             stopSessions()
+            stopStatus()
             if (publishTimer !== undefined) {
               clearTimeout(publishTimer)
               publishTimer = undefined
             }
           }
-        }, 'quick-dialog: workspace and running-state publication')
+        }, 'quick-dialog: workspace and status publication')
         void publish()
 
         ctx.effect(() => {

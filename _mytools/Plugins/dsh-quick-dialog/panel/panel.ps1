@@ -144,7 +144,13 @@ $script:Hairline = [System.Drawing.Color]::FromArgb(233, 235, 240)
 $script:Hover = [System.Drawing.Color]::FromArgb(242, 244, 248)
 $script:AccentFill = [System.Drawing.Color]::FromArgb(76, 111, 255)
 $script:AccentInk = [System.Drawing.Color]::White
-$script:Live = [System.Drawing.Color]::FromArgb(52, 199, 123)
+# Dot states, in the values the sidebar's StateDot paints: success, attention,
+# failure, idle, and the neutral ink of the ongoing loader.
+$script:Live = [System.Drawing.Color]::FromArgb(34, 197, 94)
+$script:AttentionDot = [System.Drawing.Color]::FromArgb(245, 158, 11)
+$script:FailedDot = [System.Drawing.Color]::FromArgb(236, 19, 19)
+$script:IdleDot = [System.Drawing.Color]::FromArgb(212, 212, 212)
+$script:SpinInk = [System.Drawing.Color]::FromArgb(129, 133, 140)
 $script:PlusIdle = [System.Drawing.Color]::FromArgb(146, 153, 166)
 $script:ChevronIdle = [System.Drawing.Color]::FromArgb(186, 192, 203)
 $script:PlusHalo = [System.Drawing.Color]::FromArgb(232, 236, 244)
@@ -171,8 +177,10 @@ $script:BrushAccent = New-Object System.Drawing.SolidBrush $script:AccentFill
 $script:BrushInk = New-Object System.Drawing.SolidBrush $script:Ink
 $script:BrushAccentInk = New-Object System.Drawing.SolidBrush $script:AccentInk
 $script:BrushMuted = New-Object System.Drawing.SolidBrush $script:Muted
-$script:BrushFaint = New-Object System.Drawing.SolidBrush $script:Faint
 $script:BrushLive = New-Object System.Drawing.SolidBrush $script:Live
+$script:BrushAttentionDot = New-Object System.Drawing.SolidBrush $script:AttentionDot
+$script:BrushFailedDot = New-Object System.Drawing.SolidBrush $script:FailedDot
+$script:BrushIdleDot = New-Object System.Drawing.SolidBrush $script:IdleDot
 $script:BrushDetailOnAccent = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(228, 234, 255))
 $script:BrushPlusIdle = New-Object System.Drawing.SolidBrush $script:PlusIdle
 $script:BrushPlusHalo = New-Object System.Drawing.SolidBrush $script:PlusHalo
@@ -186,14 +194,21 @@ $script:PenPlusOnAccent = New-Object System.Drawing.Pen $script:AccentInk, 1.7
 $script:PenFolder = New-Object System.Drawing.Pen $script:Faint, 1.4
 $script:PenFolderOnAccent = New-Object System.Drawing.Pen $script:AccentInk, 1.4
 $script:PenHairline = New-Object System.Drawing.Pen $script:Hairline, 1
-# The ring around the dot of the conversation in the main view once it is idle.
-$script:PenCurrentRing = New-Object System.Drawing.Pen $script:Faint, 1.4
-$script:PenCurrentRingOnAccent = New-Object System.Drawing.Pen $script:AccentInk, 1.4
+# The ongoing loader: a faint full ring under a rotating arc, drawn the way the
+# sidebar's StateDot draws it. On a selected row both strokes lift to white.
+$script:PenSpinTrack = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(52, 129, 133, 140)), 1.6
+$script:PenSpinArc = New-Object System.Drawing.Pen $script:SpinInk, 1.6
+$script:PenSpinTrackOnAccent = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(90, 255, 255, 255)), 1.6
+$script:PenSpinArcOnAccent = New-Object System.Drawing.Pen $script:AccentInk, 1.6
 
 $script:Items = @()
 $script:Rows = @()
 $script:RowTops = @()
 $script:ContentHeight = 0
+# The ongoing loader's rotation, in degrees, and whether any visible row carries
+# one: a panel with nothing running does not repaint on the animation tick.
+$script:SpinnerAngle = 0
+$script:HasLiveRow = $false
 # Workspace ids that show their recent conversations. Space fills or empties
 # the whole set; clicking a row that is already selected toggles just that id.
 $script:Expanded = @{}
@@ -668,7 +683,7 @@ function New-WorkspaceRow {
         expanded = $script:Expanded.ContainsKey($id)
         expandable = ($recentCount -gt 0)
         current = ($script:CurrentId -ne $null -and $id -eq [string]$script:CurrentId)
-        running = ($Item.running -eq $true)
+        state = [string]$Item.state
         height = $script:WorkspaceRowHeight
     }
 }
@@ -687,7 +702,7 @@ function New-SessionRow {
         expanded = $false
         expandable = $false
         current = ($script:CurrentSessionId -ne $null -and $id -eq [string]$script:CurrentSessionId)
-        running = ($Recent.running -eq $true)
+        state = [string]$Recent.state
         height = $script:SessionRowHeight
     }
 }
@@ -761,6 +776,7 @@ function Rebuild-Rows {
     }
 
     $script:Rows = @($rows)
+    $script:HasLiveRow = @($script:Rows | Where-Object { [string]$_.state -eq 'running' }).Count -gt 0
     if ($script:Rows.Count -eq 0) {
         $script:SelectedIndex = -1
         $script:HoverIndex = -1
@@ -997,6 +1013,36 @@ function Ensure-SelectedVisible {
 
 # ---- paint ------------------------------------------------------------------
 
+# One row mark, drawn the way the sidebar's StateDot draws it: a rotating arc
+# while the agent works, and a solid dot for a pending request, a failed or
+# unread completion, and a conversation already read.
+function Draw-StateGlyph {
+    param($Graphics, [string]$State, [int]$CenterX, [int]$CenterY, [bool]$OnAccent = $false)
+    switch ($State) {
+        'running' {
+            $size = 14
+            $rect = New-Object System.Drawing.RectangleF(
+                ($CenterX - ($size / 2)), ($CenterY - ($size / 2)), $size, $size)
+            $track = if ($OnAccent) { $script:PenSpinTrackOnAccent } else { $script:PenSpinTrack }
+            $arc = if ($OnAccent) { $script:PenSpinArcOnAccent } else { $script:PenSpinArc }
+            $Graphics.DrawEllipse($track, $rect)
+            $Graphics.DrawArc($arc, $rect, [int]$script:SpinnerAngle, 90)
+        }
+        'attention' {
+            $Graphics.FillEllipse($script:BrushAttentionDot, ($CenterX - 3), ($CenterY - 3), 6, 6)
+        }
+        'failed' {
+            $Graphics.FillEllipse($script:BrushFailedDot, ($CenterX - 3), ($CenterY - 3), 6, 6)
+        }
+        'unread' {
+            $Graphics.FillEllipse($script:BrushLive, ($CenterX - 3), ($CenterY - 3), 6, 6)
+        }
+        default {
+            $Graphics.FillEllipse($script:BrushIdleDot, ($CenterX - 3), ($CenterY - 3), 6, 6)
+        }
+    }
+}
+
 function Draw-WorkspaceRow {
     param($Graphics, $Row, [int]$Index, [int]$Top, [int]$Width)
     $selected = ($Index -eq $script:SelectedIndex)
@@ -1028,18 +1074,19 @@ function Draw-WorkspaceRow {
     $detailRect = New-Object System.Drawing.RectangleF($textLeft, ($Top + 32), ($chip.Width - 34 - 58), 20)
     $Graphics.DrawString([string]$Row.detail, $script:SubFont, $detailColor, $detailRect, $script:Ellipsis)
 
-    # The leading mark: a live dot for a Workspace with work under way, a folder
-    # outline for the rest. Both are drawn rather than loaded, so the panel ships
-    # one file. The dot reports work, not focus, and several Workspaces can carry
-    # it at once; the Workspace in front is named by its bold title.
+    # The leading mark: the state of the busiest conversation inside, and a folder
+    # outline when there is nothing to report. Both are drawn rather than loaded,
+    # so the panel ships one file. The mark reports state, not focus, and several
+    # Workspaces can carry one at once; the Workspace in front is named by its
+    # bold title.
     $centerX = $chip.Left + 18
     $centerY = $Top + 28
-    if ($Row.running) {
-        $Graphics.FillEllipse($script:BrushLive, ($centerX - 4), ($centerY - 4), 8, 8)
-    } else {
+    if ([string]$Row.state -notin @('attention', 'running', 'failed', 'unread')) {
         $folderPen = if ($selected) { $script:PenFolderOnAccent } else { $script:PenFolder }
         $Graphics.DrawRectangle($folderPen, ($centerX - 5), ($centerY - 4), 10, 8)
         $Graphics.DrawLine($folderPen, ($centerX - 5), ($centerY - 1), ($centerX + 5), ($centerY - 1))
+    } else {
+        Draw-StateGlyph $Graphics ([string]$Row.state) $centerX $centerY $selected
     }
 
     # The plus starts a new conversation here; the chevron reports whether the
@@ -1081,20 +1128,13 @@ function Draw-SessionRow {
     $stampColor = if ($selected) { $script:BrushDetailOnAccent } else { $script:BrushMuted }
     $titleFont = if ($Row.current) { $script:SessionBoldFont } else { $script:SessionFont }
 
-    # The dot reports work, so every conversation whose agent is running carries
-    # one at the same time. The conversation in the main view is named by its bold
-    # title and, while it is idle, by a ring where the dot would be.
+    # The mark carries the same state the sidebar's row does: a rotating arc while
+    # the agent works, an amber dot while it waits for an answer, a red dot when an
+    # unread completion failed, a green dot for an unread completion, and a grey dot
+    # once read. The conversation in the main view is named by its bold title.
     $markX = $chip.Left + 12
     $markY = $Top + 20
-    if ($Row.running) {
-        $Graphics.FillEllipse($script:BrushLive, ($markX - 3), ($markY - 3), 6, 6)
-    } elseif ($Row.current) {
-        $ring = if ($selected) { $script:PenCurrentRingOnAccent } else { $script:PenCurrentRing }
-        $Graphics.DrawEllipse($ring, ($markX - 3), ($markY - 3), 6, 6)
-    } else {
-        $dot = if ($selected) { $script:BrushDetailOnAccent } else { $script:BrushFaint }
-        $Graphics.FillEllipse($dot, ($markX - 2.5), ($markY - 2.5), 5, 5)
-    }
+    Draw-StateGlyph $Graphics ([string]$Row.state) $markX $markY $selected
 
     $stamp = [string]$Row.detail
     $stampWidth = 92
@@ -1259,6 +1299,17 @@ $timer.add_Tick({
 })
 $timer.Start()
 
+# The sidebar's loader turns once every 1.5 seconds; 24 degrees per 100 ms tick is
+# the same speed. A hidden panel, or one with nothing running, does no work.
+$spinner = New-Object System.Windows.Forms.Timer
+$spinner.Interval = 100
+$spinner.add_Tick({
+    if (-not $form.Visible -or -not $script:HasLiveRow) { return }
+    $script:SpinnerAngle = ($script:SpinnerAngle + 24) % 360
+    $list.Invalidate()
+})
+$spinner.Start()
+
 $form.add_FormClosing({
     param($sender, $event)
     if ($script:Closing) { return }
@@ -1280,6 +1331,7 @@ try {
     [System.Windows.Forms.Application]::Run()
 } finally {
     try { $timer.Stop() } catch { }
+    try { $spinner.Stop() } catch { }
     try { $mutex.ReleaseMutex() } catch { }
     Write-Log 'panel stopped'
 }

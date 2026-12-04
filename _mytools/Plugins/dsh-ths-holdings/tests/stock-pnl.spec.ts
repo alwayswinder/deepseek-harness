@@ -20,7 +20,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials'
 import z from '@deepseek-ai/schemastery'
-import WebServer from '@deepseek-ai/dsh-host-webserver'
+import WebServer, { type WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import * as uiStockPnl from '../index.js'
 import { CookieAcquirer, cookiesToHeader, isSignedIn } from '../acquire.js'
 import { collectStats, cookieField, listPortfolios, verifyCookie } from '../fetch.js'
@@ -30,6 +30,7 @@ import {
 import {
   ASSETS_FILE, clearTotalAssets, computePortfolioAssets, parseTotalAssetsInput, readTotalAssets, writeTotalAssets,
 } from '../assets.js'
+import { DEFAULT_MARKET_SESSIONS, exchangeClock, marketState, parseMarketSessions } from '../market.js'
 import { parsePositionEntries, readPositionsView, savePositions } from '../positions.js'
 
 /** A playwright cookie, as these tests hand it to the acquirer. */
@@ -254,7 +255,7 @@ afterEach(async () => {
 })
 
 /** Boot the node half plus a webserver and credentials provider through the real Loader. */
-async function loadComposition(): Promise<number> {
+async function loadComposition(extraConfig: readonly string[] = []): Promise<number> {
   root = await mkdtemp(join(tmpdir(), 'dsh-stock-pnl-loader-'))
   // The host half remembers a machine-chosen holdings path under the harness
   // home; a test must never read or write the real one.
@@ -304,11 +305,24 @@ async function loadComposition(): Promise<number> {
     `    indexUrl: 'http://127.0.0.1:${String(ledgerPort)}/index'`,
     `    quoteUrl: 'http://127.0.0.1:${String(quotePort)}/q='`,
     `    positionsFile: '${positionsPath.replaceAll('\\', '/')}'`,
+    ...extraConfig,
     '',
   ].join('\n'))
 
   context = new Context()
   context.baseUrl = pathToFileURL(root).href + '/'
+  // Every named route now requires an authenticated Peer. These cases are
+  // about the plugin's payload, so the composition admits each request as the
+  // owner instead of reproducing the app's login flow.
+  type Peer = NonNullable<Parameters<WebRoute['handler']>[2]>
+  const abort = new AbortController()
+  const peer: Peer = {
+    id: 'stock-pnl-fixture' as Peer['id'], ctx: context,
+    principal: { kind: 'owner' },
+    signal: abort.signal, interactions: 'none', dispose: async () => { abort.abort() },
+  }
+  context.effect(() => () => peer.dispose())
+  context.on('webserver/authorize', () => ({ kind: 'allow' as const, peer }))
   await context.plugin(Loader)
   context.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
@@ -1040,9 +1054,62 @@ describe('positions management route', () => {
   })
 })
 
+describe('market calendar', () => {
+  const windows = parseMarketSessions([...DEFAULT_MARKET_SESSIONS]).windows
+  const at = (iso: string, holidays?: ReadonlyArray<string>) => marketState(new Date(iso), {
+    sessions: windows,
+    ...(holidays === undefined ? {} : { holidays: new Set(holidays) }),
+  })
+
+  it('reads the configured windows and refuses the strings it cannot use', () => {
+    expect(windows.map(window => window.text)).toEqual(['09:30-11:35', '13:00-15:05'])
+    expect(parseMarketSessions(['09:30-24:00']).windows.map(window => window.text)).toEqual(['09:30-24:00'])
+    expect(parseMarketSessions(['9:30-11:30', '11:35-09:30', '09:30', '25:00-26:00']).rejected)
+      .toEqual(['9:30-11:30', '11:35-09:30', '09:30', '25:00-26:00'])
+  })
+
+  it('opens and closes on the exchange clock, not the machine clock', () => {
+    // 02:00 UTC is 10:00 in Shanghai, whichever zone this test runs in.
+    expect(exchangeClock(new Date('2026-12-04T02:00:00Z')).minutes).toBe(600)
+    expect(at('2026-12-04T02:00:00Z').open).toBe(true)
+    expect(at('2026-12-04T03:34:00Z').open).toBe(true)
+    expect(at('2026-12-04T03:35:00Z').open).toBe(false)
+    expect(at('2026-12-04T05:00:00Z').open).toBe(true)
+    expect(at('2026-12-04T07:04:00Z').open).toBe(true)
+    expect(at('2026-12-04T07:05:00Z').open).toBe(false)
+  })
+
+  it('names the quiet interval and the instant the strip comes back', () => {
+    expect(at('2026-12-04T01:00:00Z')).toMatchObject({
+      open: false, phase: 'preopen', nextOpenAt: Date.parse('2026-12-04T01:30:00Z'),
+    })
+    expect(at('2026-12-04T03:35:00Z')).toMatchObject({
+      open: false, phase: 'lunch', nextOpenAt: Date.parse('2026-12-04T05:00:00Z'),
+    })
+    // Friday's close waits for Monday's open.
+    expect(at('2026-12-04T07:05:00Z')).toMatchObject({
+      open: false, phase: 'closed', nextOpenAt: Date.parse('2026-12-07T01:30:00Z'),
+    })
+    expect(at('2026-12-05T02:00:00Z')).toMatchObject({
+      open: false, phase: 'weekend', nextOpenAt: Date.parse('2026-12-07T01:30:00Z'),
+    })
+    expect(at('2026-12-07T02:00:00Z', ['2026-12-07'])).toMatchObject({
+      open: false, phase: 'holiday', nextOpenAt: Date.parse('2026-12-08T01:30:00Z'),
+    })
+  })
+
+  it('honours a window that covers the whole day', () => {
+    const always = parseMarketSessions(['00:00-24:00']).windows
+    // 08:00 in Shanghai: outside the default windows, inside the full-day one.
+    expect(marketState(new Date('2026-12-04T00:00:00Z'), { sessions: always }).open).toBe(true)
+  })
+})
+
 describe('real Loader composition', () => {
   it('serves /api/stock-pnl with the Cookie, and unknown routes 404', { timeout: 60_000 }, async () => {
-    const port = await loadComposition()
+    // The default windows would hide the figure outside trading hours; this
+    // case is about the ledger composition, so the window never closes.
+    const port = await loadComposition(["    marketSessions: ['00:00-24:00']"])
 
     const response = await fetch(`http://127.0.0.1:${String(port)}/api/stock-pnl`)
     expect(response.status).toBe(200)
@@ -1061,5 +1128,30 @@ describe('real Loader composition', () => {
     expect(ledgerCookie).toContain('sid=test-secret')
 
     expect((await fetch(`http://127.0.0.1:${String(port)}/no/such/route`)).status).toBe(404)
+  })
+
+  it('answers without a P&L figure on a date the calendar calls closed', { timeout: 60_000 }, async () => {
+    const today = exchangeClock(new Date()).dateKey
+    const port = await loadComposition([`    marketHolidays: ['${today}']`])
+
+    const response = await fetch(`http://127.0.0.1:${String(port)}/api/stock-pnl`)
+    expect(response.status).toBe(200)
+    const quiet = (await response.json()) as {
+      market_open: boolean
+      market: { phase: string, date: string, next_open_at: string, sessions: string[] }
+      poll_ms: number
+      pnl_yk?: number
+    }
+    expect(quiet.market_open).toBe(false)
+    // A weekday holiday is what this configuration makes of today; a weekend
+    // run names the weekend instead, and both keep the figure hidden.
+    expect(['holiday', 'weekend']).toContain(quiet.market.phase)
+    expect(quiet.market.date).toBe(today)
+    expect(quiet.market.sessions).toEqual([...DEFAULT_MARKET_SESSIONS])
+    expect(quiet.pnl_yk).toBeUndefined()
+    // The closed answer is re-checked at the configured cadence, not every poll.
+    expect(quiet.poll_ms).toBeGreaterThanOrEqual(30_000)
+    expect(quiet.poll_ms).toBeLessThanOrEqual(15 * 60_000)
+    expect(Number.isNaN(Date.parse(quiet.market.next_open_at))).toBe(false)
   })
 })

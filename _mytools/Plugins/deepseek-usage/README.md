@@ -25,6 +25,13 @@ current conversation is driving. Each account lists the route ids it owns in
 instead of adding a second set. A route no account claims is not metered at all,
 and a host that has not seen a request yet has no route and lists every account.
 
+With the stock holdings plugin (`dsh-ths-holdings`) loaded, the same strip opens
+with one unlabelled today's-P&L amount taken from its `/api/stock-pnl`. Outside
+the A-share sessions (09:30–11:35 and 13:00–15:05 on trading days) the host
+answers `market_open: false`, and the cell is left out rather than holding a
+figure from before the close; the wait between checks comes from the host's
+`poll_ms`, which is much longer than the 20 s used while the market is open.
+
 ## How it works
 
 - **Host half** (`index.js`, plain ESM): resolves each account's credential

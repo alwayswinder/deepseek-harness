@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write _mytools/Plugins/deepseek-usage/README.md
 /deepseek-usage:
-  en: 32382cb056793146
-  zh: 9db4ee97e5e3cc1f
+  en: 9571dffa70e8d9f7
+  zh: 986ce68a0097dd2d
 /deepseek-usage/how-it-works:
   en: 80d1849ea0fa9509
   zh: 3b01388e5f95dfe4

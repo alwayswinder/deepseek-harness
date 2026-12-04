@@ -120,7 +120,7 @@ export async function readPositionSnapshot(file) {
  * @param {Function} fetchImpl - the executor.
  * @param {number} timeoutMs - per-request budget, ms.
  * @param {string} quoteUrl - the batch endpoint.
- * @returns {Promise<Map<string, {name: string, price: number, prevClose: number}>>} the decoded quotes.
+ * @returns {Promise<Map<string, {name: string, price: number, prevClose: number, time: string}>>} the decoded quotes.
  */
 async function fetchQuotes(ids, fetchImpl, timeoutMs, quoteUrl) {
   const quotes = new Map()
@@ -149,10 +149,24 @@ async function fetchQuotes(ids, fetchImpl, timeoutMs, quoteUrl) {
         name: fields[1] ?? '',
         price: Number.isFinite(price) && price > 0 ? price : prevClose,
         prevClose,
+        // The feed stamps every line with the print's own `YYYYMMDDHHMMSS`, so
+        // a quote still dated yesterday means the exchange did not trade today.
+        time: fields[30] ?? '',
       })
     }
   }
   return quotes
+}
+
+/**
+ * The exchange date the feed's newest print carries.
+ * @param {{time?: string} | undefined} quote - one decoded quote record.
+ * @returns {string | undefined} the `YYYY-MM-DD` date, or undefined when the record carries no timestamp.
+ */
+export function quoteFeedDate(quote) {
+  const time = quote?.time ?? ''
+  if (!/^\d{8}/.test(time)) return undefined
+  return `${time.slice(0, 4)}-${time.slice(4, 6)}-${time.slice(6, 8)}`
 }
 
 /**
@@ -359,6 +373,9 @@ export async function collectLocalStats(input) {
   const index = quotes.get(INDEX_SECID)
   const shPct = index === undefined ? 0 : Math.round(((index.price - index.prevClose) / index.prevClose) * 10000) / 100
   const chart = await buildChart(snapshot, quotes, fetchImpl, input.minuteRefreshMs ?? DEFAULT_MINUTE_REFRESH_MS, now)
+  // Every line carries the trade date; the index is asked for on every request,
+  // so it is preferred, and any other answered code stands in when it is not.
+  const quoteDate = quoteFeedDate(index) ?? [...quotes.values()].map(quoteFeedDate).find(date => date !== undefined)
 
   return {
     pnl_pct: Math.round(pnlPct * 10000) / 10000,
@@ -368,6 +385,7 @@ export async function collectLocalStats(input) {
     updated_at: now.toISOString(),
     error: missing.length === 0 ? '' : `无报价: ${missing.join('、')}`,
     token_expired: false,
+    ...(quoteDate === undefined ? {} : { quote_date: quoteDate }),
   }
 }
 

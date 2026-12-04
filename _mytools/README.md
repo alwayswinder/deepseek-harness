@@ -122,9 +122,9 @@ pnpm --filter @deepseek-ai/dsh-desktop run package:win:x64:unsigned   # → deep
 | `positions.json` | **唯一需要维护的数据文件**，每条 `code / name / qty / cost`。两种改法等价：插件页面里改，或拖 xlsx 整份覆盖。现在它**不在仓库里**：默认 `$DSH_HOME\ths-holdings\positions.json`，本机实测指向 `$DSH_HOME\temp-space\holdings\positions.json`（插件页「持仓文件位置」可改，记在 `$DSH_HOME\ths-holdings.location.json`），插件目录的 `.gitignore` 也忽略了这个文件名。保存只改本机文件，不产生工作树改动。 |
 | `ths-export-positions.bat` | 把账本导出的 `.xlsx` 拖上来 → 重写成插件当前生效的持仓文件（上一行那条路径：优先 `$DSH_HOME\ths-holdings.location.json` 里选的，否则 `$DSH_HOME\ths-holdings\positions.json`）。不用重启，20 秒内生效。 |
 | `ths-export-positions.py` | 上面那个的实体（xlsx → json）。需要一个装了 openpyxl 的 Python：脚本优先用 DSH 桌面运行时自带的那个，找不到会给出提示。 |
-| `index.js` 及同级 `fetch.js` / `acquire.js` / `local.js` / `location.js` / `assets.js` / `positions.js` | 宿主半边，**手写 ESM**（照桌宠的写法）：注册 `/api/stock-pnl` 系列路由。没有 `src/`、没有构建、没有 `node_modules`——`main` 直接指向 `index.js`，运行时只从 `Plugins\node_modules` 的两个 peer 链接取 `schemastery` 与 `dsh-credentials`。 |
+| `index.js` 及同级 `fetch.js` / `acquire.js` / `local.js` / `market.js` / `location.js` / `assets.js` / `positions.js` | 宿主半边，**手写 ESM**（照桌宠的写法）：注册 `/api/stock-pnl` 系列路由。没有 `src/`、没有构建、没有 `node_modules`——`main` 直接指向 `index.js`，运行时只从 `Plugins\node_modules` 的两个 peer 链接取 `schemastery` 与 `dsh-credentials`。 |
 | `client.js` | 浏览器半边（手写 lazy-CJS）：挂在**插件自己的页面**上的「持仓管理」（`plugins.bundle.config`，按包名 `dsh-ths-holdings`，与桌宠设置同一处）。宿主与浏览器两半都在启动时算进清单，改完要重启 DSH。 |
-| `vitest.config.ts` / `tests/` | 插件自带用例（仓库的 vitest 配置不覆盖 `_mytools/`）。在插件目录里跑：`..\..\..\node_modules\.bin\vitest.CMD run`（43 例）；`node tests\positions-ui.smoke.mjs`（浏览器半边：注册 + 渲染 + 改/增/删/保存）；`node tests\host.smoke.mjs`（按行名 `dsh-ths-holdings` 走真实 Loader 启动并驱动路由）。都不需要先构建。 |
+| `vitest.config.ts` / `tests/` | 插件自带用例（仓库的 vitest 配置不覆盖 `_mytools/`）。在插件目录里跑：`..\..\..\node_modules\.bin\vitest.CMD run`（48 例）；`node tests\positions-ui.smoke.mjs`（浏览器半边：注册 + 渲染 + 改/增/删/保存）；`node tests\host.smoke.mjs`（按行名 `dsh-ths-holdings` 走真实 Loader 启动并驱动路由）。都不需要先构建。 |
 
 - 没配 Cookie 时走"导出持仓 + 公开行情"这条本地通路；以后若在设置里存了 `STOCK_PNL_COOKIE`，插件会自动切回账本接口——**此时插件页面里的编辑不再影响卡片数字**（页面顶部会说明）。
 - 换机器：代码跟仓库走，持仓快照不跟（在 `$DSH_HOME` 下，按机器独立）；新机器重新导出一次账本，或把原来的文件放到同一个位置。

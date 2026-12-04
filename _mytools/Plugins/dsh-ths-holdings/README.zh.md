@@ -95,7 +95,7 @@ dsh plugin --profile web add dsh-ths-holdings
 
 ## 特性
 
-- **📊 实时持仓盈亏** — 每 20 秒（可配置）轮询你的真实组合
+- **📊 实时持仓盈亏** — 交易时段内每 20 秒（可配置）轮询你的真实组合；时段外卡片不显示数字、路由也不拉行情
 - **¥ / % 切换** — 今日盈亏可按金额、百分比或两者同时显示
 - **📈 当日走势图** — 迷你折线 + 零轴虚线，红涨绿跌
 - **🇨🇳 上证指数** — 与你的盈亏并列显示
@@ -135,6 +135,8 @@ dsh plugin --profile web add dsh-ths-holdings
 
 node 半区每次请求通过凭据引用通道（`ctx.credentials`）读取登录 Cookie——浏览器端永远看不到它。携带凭据的请求不跟随重定向。`v` 反爬令牌按 User-Agent 每次现算，存储的 Cookie 只需会话字段。
 
+`/api/stock-pnl` 按交易所时钟（`Asia/Shanghai`）判断是否在交易时段内。不在时段内、周末、或在配置的休市日上，它只回答 `market_open: false` 与下一次开盘时间，不带任何盈亏数字，也不去请求行情；会话条据此把那一格隐藏起来。休市日还有一层自动识别：行情源自己的时间戳仍停在上一个交易日时，该日按休市处理（开盘后头 5 分钟例外，等集合竞价出价）。
+
 「自动获取 Cookie」走宿主进程内的 `acquire.ts` 状态机：点按钮 → 弹出反自动化的 Edge 窗口打开投资账本 → 检测到登录态（`userid` cookie）后自动收集该域 Cookie、写入凭据并关闭窗口；超时 / 用户关窗 / 页面被风控拦截都会在卡片上显示可操作提示。
 
 ## 配置
@@ -151,6 +153,10 @@ node 半区每次请求通过凭据引用通道（`ctx.credentials`）读取登�
 | `positionsFile` | `$DSH_HOME/ths-holdings/positions.json` | 导出的持仓快照路径，持仓管理页读写的也是这个文件。插件页面上选过的路径优先于这个值（见「管理持仓」）。 |
 | `pollMs` | `20000` | 卡片使用的轮询间隔（毫秒）；随每次响应的 `poll_ms` 上报给浏览器。 |
 | `minuteRefreshMs` | `120000` | 一张分时曲线缓存多久（毫秒）。 |
+| `marketHoursOnly` | `true` | 只在交易时段内更新与显示盈亏；设为 `false` 恢复全天轮询。 |
+| `marketSessions` | `['09:30-11:35', '13:00-15:05']` | 交易时段窗口，`HH:MM-HH:MM`，按交易所时区 `Asia/Shanghai` 读；`24:00` 可作当天结束。写错的条目会被忽略并在日志里报告，改用默认窗口。 |
+| `marketHolidays` | `[]` | 额外休市日（`YYYY-MM-DD`，交易所日期）。周末永远休市；法定节假日即使不填，也会由行情源的时间戳自动识别。 |
+| `marketClosedPollMs` | `900000` | 休市期间的复查间隔（毫秒，下限 10000）。休市时的一次请求只读时钟、不拉行情，这个间隔决定机器休眠醒来后最多多久恢复显示。 |
 
 ## 目录结构
 
@@ -162,6 +168,7 @@ dsh-ths-holdings/
 ├── fetch.js                # Tonghuashun ledger API calls + auto-discovery + cookie verify
 ├── acquire.js              # auto-acquire cookie (playwright-core drives Edge/Chrome)
 ├── local.js                # local quote source: exported holdings + Tencent quote feed
+├── market.js               # exchange session calendar: open windows, weekends, holidays
 ├── location.js             # where the holdings file lives: default, machine choice, validation
 ├── positions.js            # holdings page: validate and write
 ├── client.js               # browser half: the holdings manager on this plugin's own page
@@ -175,7 +182,7 @@ dsh-ths-holdings/
 测试（在插件目录里跑；不需要先构建任何东西）：
 
 ```sh
-..\..\..\node_modules\.bin\vitest.CMD run    # host half: 43 specs
+..\..\..\node_modules\.bin\vitest.CMD run    # host half: 48 specs
 node tests\positions-ui.smoke.mjs            # browser half: register, render, edit, save
 node tests\host.smoke.mjs                    # boot the package by row name and drive the routes
 ```
@@ -212,7 +219,7 @@ node tests\host.smoke.mjs                    # boot the package by row name and 
 - **账本 API 是未公开的、需登录的端点** — 响应格式可能变化，Cookie 会过期；插件以错误呈现，而不是重试或缓存。
 - **组合列表端点（`account_list`）需要先保存 Cookie** — 粘贴有效 Cookie 后组合选择器才会出现。
 - **自动获取复用系统浏览器** — 依赖 `playwright-core`（本副本不再随包安装，需要 `npm i -g playwright-core` 或放进插件目录的 `node_modules`），自动选择已安装的 Edge / Chrome；找不到时自动获取不可用（退化为手动粘贴），页面会给出明确提示。
-- **无服务端轮询** — 路由按请求拉取，卡片按配置的 `pollMs` 间隔轮询；没有共享缓存或推送通道。
+- **无服务端轮询** — 路由按请求拉取，卡片按配置的 `pollMs` 间隔轮询（休市期间改为 `marketClosedPollMs`）；没有共享缓存或推送通道。
 - **持仓管理页只改本地快照** — 它读写当前配置的持仓文件，不会写回同花顺账本；账本侧仍需在投资账本里维护（改完再导出一次 `.xlsx` 即可整份覆盖）。
 - **它挂在插件自己的页面上** — 用的是 Plugins 页给 bundle 的 `plugins.bundle.config` 位置（与桌宠设置同一处），因此只有这一条 bundle 被打开时才渲染；这一页需要浏览器重新加载插件清单，所以改完插件必须重启 DSH。
 

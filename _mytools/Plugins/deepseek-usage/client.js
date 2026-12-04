@@ -293,7 +293,11 @@ window.__ModuleLoader__.load({
     // The portfolio P&L figures the stock-holdings plugin publishes on
     // /api/stock-pnl. The strip opens with that bare number; a deployment
     // without the route or without exported positions simply has no figure.
+    // The route answers `market_open: false` outside the exchange's sessions,
+    // and the cell then disappears instead of holding the last figure all day.
     const STOCK_PNL_POLL_MS = 20000
+    /** Longest wait between checks, so a suspended machine recovers at the open. */
+    const STOCK_PNL_MAX_POLL_MS = 30 * 60_000
 
     function fmtStockPnl(value) {
       const amount = Math.abs(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -311,10 +315,13 @@ window.__ModuleLoader__.load({
             .then((response) => (response.ok ? response.json() : Promise.reject(new Error(String(response.status)))))
             .then((body) => {
               if (disposed) return
-              const usable = body !== null && typeof body === 'object' && !body.error && Number.isFinite(body.pnl_yk)
+              // A host that never learned about market hours sends no
+              // `market_open` field; only an explicit false hides the cell.
+              const live = body !== null && typeof body === 'object' && body.market_open !== false
+              const usable = live && !body.error && Number.isFinite(body.pnl_yk)
               setValue(usable ? body.pnl_yk : null)
               const next = Number(body && body.poll_ms) >= 1000 ? body.poll_ms : STOCK_PNL_POLL_MS
-              timer = setTimeout(load, next)
+              timer = setTimeout(load, Math.min(Math.max(next, 5000), STOCK_PNL_MAX_POLL_MS))
             })
             .catch(() => {
               if (disposed) return

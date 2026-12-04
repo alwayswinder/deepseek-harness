@@ -89,6 +89,19 @@ const replacements = new Map([['@deepseek-ai/dsh-credentials-test', TestCredenti
 
 const context = new Context()
 context.baseUrl = `${pathToFileURL(root).href}/`
+// Every named route requires an authenticated Peer. This smoke is about the
+// package's own routes, so it admits its requests as the owner.
+const abort = new AbortController()
+const peer = {
+  id: 'stock-pnl-smoke',
+  ctx: context,
+  principal: { kind: 'owner' },
+  signal: abort.signal,
+  interactions: 'none',
+  dispose: async () => { abort.abort() },
+}
+context.effect(() => () => peer.dispose())
+context.on('webserver/authorize', () => ({ kind: 'allow', peer }))
 await context.plugin(Loader)
 context.loader.builtins.include = Include
 context.loader.internal = {

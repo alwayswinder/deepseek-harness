@@ -25,6 +25,7 @@ import {
 import {
   ASSETS_FILE, clearTotalAssets, computePortfolioAssets, parseTotalAssetsInput, readTotalAssets, writeTotalAssets,
 } from './assets.js'
+import { DEFAULT_MARKET_SESSIONS, marketState, parseMarketSessions } from './market.js'
 import { savePositions, readPositionsView } from './positions.js'
 
 export const name = 'ui-stock-pnl'
@@ -60,6 +61,10 @@ export const Config = z.object({
   pollMs: z.number().min(1000).default(20000),
   positionsFile: z.string().default(''),
   minuteRefreshMs: z.number().min(10000).default(DEFAULT_MINUTE_REFRESH_MS),
+  marketHoursOnly: z.boolean().default(true),
+  marketSessions: z.array(z.string()).default([...DEFAULT_MARKET_SESSIONS]),
+  marketHolidays: z.array(z.string()).default([]),
+  marketClosedPollMs: z.number().min(10000).default(15 * 60_000),
 })
 
 /**
@@ -79,6 +84,10 @@ function resolveConfig(config) {
     pollMs: config.pollMs ?? 20000,
     positionsFile: config.positionsFile ?? '',
     minuteRefreshMs: config.minuteRefreshMs ?? DEFAULT_MINUTE_REFRESH_MS,
+    marketHoursOnly: config.marketHoursOnly ?? true,
+    marketSessions: config.marketSessions ?? [...DEFAULT_MARKET_SESSIONS],
+    marketHolidays: config.marketHolidays ?? [],
+    marketClosedPollMs: config.marketClosedPollMs ?? 15 * 60_000,
   }
 }
 
@@ -110,6 +119,23 @@ function writeJson(res, status, value) {
 }
 
 /**
+ * Whether the quote feed is still reporting an earlier trading day.
+ *
+ * A weekday holiday looks exactly like this: the feed has no print for today,
+ * so its newest quote carries the previous session's date. The first minutes
+ * after the open are exempt, because the feed moves to the new date only once
+ * the call auction has printed.
+ * @param {object} local - the local-source payload, carrying the feed's own quote date.
+ * @param {object} stamp - the market state the request read.
+ * @returns {boolean} true when the feed's date is behind the exchange date.
+ */
+function quoteIsStale(local, stamp) {
+  if (typeof local.quote_date !== 'string' || local.quote_date === stamp.dateKey) return false
+  const openMinute = stamp.session === undefined ? 0 : stamp.session.start
+  return stamp.minutes >= openMinute + 5
+}
+
+/**
  * Register the `/api/stock-pnl` routes. Per-request failures answer 500 and
  * never take the server down; the routes unregister with the plugin fiber.
  *
@@ -119,6 +145,41 @@ function writeJson(res, status, value) {
  */
 export function apply(ctx, config = {}) {
   const spec = resolveConfig(config)
+  // The calendar the strip is gated by. A session string that cannot be read is
+  // reported and replaced by the defaults: falling back keeps the figure
+  // visible instead of hiding it for a reason the log has to explain.
+  const parsedSessions = parseMarketSessions(spec.marketSessions)
+  if (parsedSessions.rejected.length > 0 || parsedSessions.windows.length === 0) {
+    ctx.logger.warn(
+      `ui-stock-pnl: 交易时段配置无法识别（${parsedSessions.rejected.join('、') || '空列表'}），`
+      + `改用默认 ${DEFAULT_MARKET_SESSIONS.join('、')}`,
+    )
+  }
+  const marketWindows = parsedSessions.windows.length > 0
+    ? parsedSessions.windows
+    : parseMarketSessions([...DEFAULT_MARKET_SESSIONS]).windows
+  const marketHolidays = new Set(spec.marketHolidays)
+  /**
+   * The answer for a moment the strip must stay quiet: no P&L figure at all, so
+   * a client cannot draw a stale number, plus when to ask again.
+   * @param {object} stamp - the market state the request read.
+   * @param {Date} now - the request clock.
+   * @returns {object} the JSON payload.
+   */
+  const quietAnswer = (stamp, now) => ({
+    market_open: false,
+    market: {
+      phase: stamp.phase,
+      date: stamp.dateKey,
+      next_open_at: new Date(stamp.nextOpenAt).toISOString(),
+      sessions: marketWindows.map(window => window.text),
+    },
+    // Asking again while the exchange is shut only re-reads the clock, so the
+    // wait is capped: a machine that was suspended overnight still recovers
+    // within one interval of the open.
+    poll_ms: Math.min(Math.max(stamp.msUntilNextOpen, 30_000), spec.marketClosedPollMs),
+    updated_at: now.toISOString(),
+  })
   const home = resolveDshHome()
   const locationPath = join(home, LOCATION_FILE)
   // The holdings file in force. The page may switch it without a restart, so
@@ -146,6 +207,14 @@ export function apply(ctx, config = {}) {
     path: ROUTE_PATH,
     handler: async (_req, res) => {
       try {
+        const now = new Date()
+        const stamp = marketState(now, { sessions: marketWindows, holidays: marketHolidays })
+        // Outside the exchange's sessions the route answers without a quote
+        // request at all.
+        if (spec.marketHoursOnly && !stamp.open) {
+          writeJson(res, 200, quietAnswer(stamp, now))
+          return
+        }
         const cookie = await resolveCredential(ctx, spec.cookieEnv)
 
         // Without a ledger session the exported positions plus the public quote
@@ -158,6 +227,17 @@ export function apply(ctx, config = {}) {
             minuteRefreshMs: spec.minuteRefreshMs,
           })
           if (local !== undefined) {
+            // A weekday holiday shows up as a feed that still reports an
+            // earlier date: there is no quote for today to price anything
+            // against, so the previous session's move must not pass as today's.
+            // The check repeats per request rather than caching the date, so a
+            // feed that was briefly stale cannot hide the figure all day.
+            if (spec.marketHoursOnly && quoteIsStale(local, stamp)) {
+              // The clock says a session is running; the feed says the
+              // exchange is shut, and the answer names that reason.
+              writeJson(res, 200, quietAnswer({ ...stamp, phase: 'holiday' }, now))
+              return
+            }
             writeJson(res, 200, { ...local, poll_ms: spec.pollMs, source: 'local' })
             return
           }

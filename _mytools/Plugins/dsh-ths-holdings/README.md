@@ -96,7 +96,7 @@ The snapshot is personal data and never lives inside this package: point the set
 
 ## Features
 
-- **📊 Real-time position P&L** — polls every 20 s (configurable) from your actual portfolio
+- **📊 Real-time position P&L** — polls every 20 s (configurable) from your actual portfolio during trading sessions; outside them the card shows no figure and the route fetches no quotes
 - **¥ / % toggle** — show today's P&L as a yuan amount, a percentage, or both
 - **📈 Intraday chart** — mini polyline with a zero axis, red-up/green-down
 - **🇨🇳 Shanghai Composite Index** — displayed alongside your P&L
@@ -136,6 +136,8 @@ The snapshot is personal data and never lives inside this package: point the set
 
 The node half reads the login Cookie per request through the credential-reference seam (`ctx.credentials`) — it never reaches the browser. Credential-bearing requests never follow a redirect. The `v` anti-bot token is minted per request from the User-Agent; the stored Cookie only needs its session fields.
 
+`/api/stock-pnl` decides from the exchange clock (`Asia/Shanghai`) whether a session is running. Outside the sessions, on weekends, and on a date the configuration calls closed, it answers `market_open: false` with the next open instant and no P&L figure, and fetches no quotes at all; the composer strip hides its cell on that answer. Holidays are also detected from the feed itself: a quote timestamp still carrying the previous trading day means the exchange did not trade (the first five minutes after the open are exempt, while the call auction prints).
+
 Auto-acquire runs an in-host state machine (`acquire.ts`): click the button → an anti-automation Edge window opens the ledger → once the sign-in is detected (`userid` cookie), the host collects that domain's cookies, commits them through the credential seam, and closes the window. Timeout, an early user window-close, or a WAF interception all surface as actionable notices on the card.
 
 ## Config
@@ -152,6 +154,10 @@ Auto-acquire runs an in-host state machine (`acquire.ts`): click the button → 
 | `positionsFile` | `$DSH_HOME/ths-holdings/positions.json` | Path of the exported holdings snapshot the holdings page reads and writes. A path chosen on the plugin's page wins over this value (see Managing holdings). |
 | `pollMs` | `20000` | Poll interval (ms) the card uses; reported to the browser in each response's `poll_ms`. |
 | `minuteRefreshMs` | `120000` | How long one intraday series stays cached, in milliseconds. |
+| `marketHoursOnly` | `true` | Update and show the P&L only during trading sessions; `false` restores all-day polling. |
+| `marketSessions` | `['09:30-11:35', '13:00-15:05']` | Session windows as `HH:MM-HH:MM`, read on the exchange clock (`Asia/Shanghai`); `24:00` closes a window at the day's end. An entry that cannot be parsed is reported and the defaults stand in. |
+| `marketHolidays` | `[]` | Extra closed dates (`YYYY-MM-DD`, exchange date). Weekends are always closed; statutory holidays are detected from the quote feed's own timestamp even when this list is empty. |
+| `marketClosedPollMs` | `900000` | Re-check interval while closed (ms, minimum 10000). A closed answer reads only the clock and fetches no quotes; this interval bounds how long a suspended machine takes to pick the figure up again. |
 
 ## Directory structure
 
@@ -163,6 +169,7 @@ dsh-ths-holdings/
 ├── fetch.js                # Tonghuashun ledger API calls + auto-discovery + cookie verify
 ├── acquire.js              # auto-acquire cookie (playwright-core drives Edge/Chrome)
 ├── local.js                # local quote source: exported holdings + Tencent quote feed
+├── market.js               # exchange session calendar: open windows, weekends, holidays
 ├── location.js             # where the holdings file lives: default, machine choice, validation
 ├── positions.js            # holdings page: validate and write
 ├── client.js               # browser half: the holdings manager on this plugin's own page
@@ -176,7 +183,7 @@ dsh-ths-holdings/
 Tests (run them from the plugin directory; nothing needs building first):
 
 ```sh
-..\..\..\node_modules\.bin\vitest.CMD run    # host half: 43 specs
+..\..\..\node_modules\.bin\vitest.CMD run    # host half: 48 specs
 node tests\positions-ui.smoke.mjs            # browser half: register, render, edit, save
 node tests\host.smoke.mjs                    # boot the package by row name and drive the routes
 ```
@@ -213,7 +220,7 @@ None — the plugin contributes no prompt, schema, or result.
 - **The ledger API is an undocumented, login-gated endpoint** — its response format can change and the Cookie expires; the plugin surfaces both as errors rather than retrying or caching.
 - **The portfolio list endpoint (`account_list`) requires the Cookie to be saved first** — the portfolio selector appears after you paste a valid Cookie.
 - **Auto-acquire reuses a system browser** — it needs `playwright-core` (no longer installed with this copy: run `npm i -g playwright-core` or put it in the plugin directory's own `node_modules`) and drives whichever of Edge / Chrome is installed (first found wins); with neither present auto-acquire is unavailable (manual paste still works) and the page says so explicitly.
-- **No server-side polling** — the route fetches on each request and the card polls at the configured `pollMs` interval; there is no shared cache or push channel.
+- **No server-side polling** — the route fetches on each request and the card polls at the configured `pollMs` interval (at `marketClosedPollMs` while the exchange is shut); there is no shared cache or push channel.
 - **The holdings page only edits the local snapshot** — it reads and writes the configured holdings file and never writes back to the Tonghuashun ledger; the ledger side is still maintained in the ledger itself (re-export the `.xlsx` to replace the whole list).
 - **It lives on the plugin's own page** — it uses the `plugins.bundle.config` seat the Plugins page gives a bundle (the desktop pet's settings use the same one), so it renders only while that bundle is open, and the browser has to reload the plugin roster: restart DSH after changing the plugin.
 

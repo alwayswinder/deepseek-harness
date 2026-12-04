@@ -59,6 +59,7 @@
     "local.js",
     "location.js",
     "assets.js",
+    "market.js",
     "positions.js",
     "client.js",
     "cordis.patch.yml",

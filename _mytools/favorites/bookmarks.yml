@@ -69,3 +69,10 @@ bookmarks:
     autoTags:
       - 资源库
     addedAt: 2026-12-03T09:39:31.678Z
+  - id: 1203ef0e369d
+    url: https://www.youtube.com/watch?v=jcl8sRtGq3Q
+    title: UE5海浪
+    group: unreal
+    autoTags:
+      - 教程
+    addedAt: 2026-12-07T09:27:32.296Z

@@ -267,6 +267,8 @@ foreach ($p in 'desktop','web') {
 | `_mytools\build\probe-mcp.mjs` | 读 profile 的 `mcp-*` 条目，按 mcp-client schema 校验并实际连接（三个服务共用） |
 | `tools/verify-endpoint.mjs` | 用宿主同一个 MCP SDK 直连端点并试调一次（排查"模式里没有工具"） |
 | `tools/ue-mcp.ps1` | 零 token 兜底客户端 |
+| `tools/ue-call.py` | Python 版 `call_tool` 兜底，打印工具返回的文本 |
+| `tools/ue-shot.py` | Python 版抓帧：调工具后把 image content 存成 PNG |
 | `tools/probe-presets.mjs` | 连 inspector 读活着的 preset roster |
 | `skills/unreal-editor-mcp/` | UE 专用技能（调用形状、工具地图、安全边界、恢复路径） |
 | `locale/{en,zh}.json` | 插件卡片显示名（不影响模式选择器里的 preset 名） |

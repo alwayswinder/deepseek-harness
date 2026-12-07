@@ -49,7 +49,7 @@ The recorder follows each Host move of the Session's directory: a turn that star
 
 A turn that only commits lists no file, because committing leaves the content the snapshots compare unchanged. Its summary carries `unpushed` instead: the number of commits HEAD holds that `@{upstream}` does not, which the Web card shows so a commit that was never pushed is not read as a branch with nothing pending. A branch without an upstream, a detached HEAD, and a repository before its first commit have nothing to compare against and carry no count; a turn that already lists a file reads no count either, so a long Session does not repeat the notice on every turn.
 
-The intent listeners capture every add, update, delete, and move target of `apply_patch` after policy admission and before provider mutation; a move captures both ends. Review compares each path against its first baseline and lists net changes, including the completed effects of a stopped patch.
+The intent listeners capture every add, update, delete, and move target of `apply_patch` after policy admission and before provider mutation; a move captures both ends. Review compares each path against its first baseline and lists net changes, including the completed effects of a stopped patch. Calls bound to a non-local tool environment are not captured, because they change that environment's files rather than the Session directory.
 
 -----
 

@@ -1,5 +1,5 @@
 ---
-description: "Local DSH appearance bundle for selecting eye-friendly color palettes and configuring URL or device-local background and lock-screen images."
+description: "Local DSH appearance bundle for selecting eye-friendly color palettes, configuring URL or device-local background and lock-screen images, and painting an optional weather wallpaper."
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This profile layer adds five color themes, a background-image editor, and an idle lock screen to the Plugins page. Preferences are live fields in the bundle's active profile configuration; a selected local image stays in that browser or Desktop profile. The bundle changes presentation only and does not alter conversations or model requests.
+This profile layer adds five color themes, a background-image editor, an idle lock screen, and an optional weather wallpaper to the Plugins page. Preferences are live fields in the bundle's active profile configuration; a selected local image stays in that browser or Desktop profile. The bundle changes presentation only and does not alter conversations or model requests.
 
 ## Table of Contents
 
@@ -29,6 +29,8 @@ Open **Plugins → Appearance Plus** after the bundle is active. Choose Default,
 **Background image.** Paste an HTTP(S) image URL or choose a local image. The page previews the file immediately, converts it to a capacity-bounded WebP image, and rejects local input above 20 MB. Image visibility, interface overlay opacity, blur, and fit are saved automatically; slider and URL writes use a short delay so continuous edits are stored together. The image reaches the screen at `image visibility × (1 - interface overlay opacity)`, so the interface overlay decides how much of it survives. The default 0.62 keeps a wallpaper clearly visible while the surfaces stay readable; the slider reaches down to 0.15, which makes the sidebar, messages, composer, settings rows, and code blocks translucent together, so most of the image survives even stacked surfaces. Dropdowns and tips float directly over the image on their own floor of 0.82 so their text stays readable.
 
 **Lock screen.** A second, independent image with its own fit. With **Enable when idle** on, the client locks once no task is running and nothing has been clicked, scrolled, keyed, or moved for the idle delay — 20 seconds by default — and that image then covers the page, conversation and sidebar included, over a 2.4-second fade. A click, a scroll, a key press, or a pointer move brings the interface back in 0.22 seconds; while the lock screen is opaque the click that dismisses it is consumed rather than reaching whatever it covers. A running task keeps the lock screen away, and the settings page never locks, so its controls stay reachable. In the Desktop application the lock screen also clears the window's own caption — the strip and the minimize, maximize, and close glyphs — through the two page colours the shell repaints it from, once that image has loaded and finished covering the window. The window itself is never resized, moved, or made fullscreen, and the caption returns as the interface comes back.
+
+**Weather wallpaper.** With **Show in the side gutters** on, an animated sky paints only the empty gutters beside the conversation column, never over the conversation itself. Conditions come from [uapis.cn](https://uapis.cn) and refresh every 30 minutes; leave **City** empty to locate by IP, or name a city so its centre coordinates are looked up once. The **Weather** select follows live conditions or paints a fixed sky, **Intensity** scales the animation, and **Refresh weather** forces an update. The sky stays translucent so it reads as light over the page surface, fades out against the conversation column, and is skipped entirely when the system requests reduced motion. Without a network the last result stays on screen; the gutters are re-measured on a cadence because the conversation column moves when a panel opens.
 
 Web installs the bundle from a terminal:
 

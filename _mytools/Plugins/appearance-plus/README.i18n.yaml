@@ -1,6 +1,31 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write _mytools/Plugins/appearance-plus/README.md
-README.md: 1c7d141d91271ccf3c63c856f54ff88e6833561f
-README.zh.md: bf3b617820b08898d04cb2546c02584f40c80243
+/:
+  en: a4d8aa02ae1a3dad
+  zh: 9591b111d844d485
+/local-dsh-appearance-plus:
+  en: c5e20a2d77268d2e
+  zh: 52264139d2dc3a02
+/local-dsh-appearance-plus/summary:
+  en: b4a3d80832684d81
+  zh: 3cffde166aee2435
+/local-dsh-appearance-plus/table-of-contents:
+  en: 76368b6b1da79c80
+  zh: eb4a554325513e9e
+/local-dsh-appearance-plus/use-this-package:
+  en: cf18de2843fc0f18
+  zh: 731994fdd8d8369c
+/local-dsh-appearance-plus/understand-the-implementation:
+  en: d551238f9177bcd9
+  zh: 6ec685bd8ae5a0f9
+/local-dsh-appearance-plus/model-experience:
+  en: e3bc38bec57e7136
+  zh: a57fa3a5ab7ec9f6
+/local-dsh-appearance-plus/known-limitations-and-deferred-work:
+  en: 91a5364c8112127e
+  zh: 97cec3ef57599e7e
+/local-dsh-appearance-plus/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: 9f56528562c7c914

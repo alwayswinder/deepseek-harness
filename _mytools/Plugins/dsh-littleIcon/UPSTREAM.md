@@ -36,6 +36,12 @@
 | `apps/web/package.json` | `build` 脚本改为 `node --import ./scripts/windows-build-temp.mjs ./node_modules/vite/bin/vite.js build`，`watch`、`build:preview` 改走 `pnpm run build`：Windows 下 esbuild 的临时文件落在仓库 `.cache/tmp`，不再被 `%TEMP%` 的安全代理拒绝删除 |
 | `apps/web/scripts/windows-build-temp.mjs` | 新增文件：win32 上创建 `.cache/tmp` 并把 `TEMP`/`TMP` 指过去，只影响构建进程及其子进程；根因是这台机器拒绝 `%TEMP%` 下 esbuild 临时文件的删除（`remove ...: Access is denied`） |
 | `docs/development.md`、`development.zh.md`、`development.i18n.yaml` | 构建命令一节补一句「Windows 上 Web 构建把 esbuild 临时文件放在 `.cache/tmp`」；两侧改完用 `pnpm exec tsx scripts/verify-translation-pairing.ts --write docs/development.md` 重新记录摘要 |
+| `packages/client/ui-workspace/src/client/tree.ts` | `SessionNode` 加可选 `workspace`（单列表行标题下的工作区名）；`deriveFlat` 加第 5 个参数 `workspaces` 并用同文件已有的 `workspaceLabels()` 填充，工作区名与目录名都为空时不写字段。恢复：删字段与参数，`.map` 回到 `sessionNode(...)` |
+| `packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx` | `FlatList` 的 `Pick<SessionTreeProps, …>` 加 `'workspaces'`，`deriveFlat` 调用补该参数；`<FlatList>` 调用处加 `workspaces={orderedWorkspaces}` |
+| `packages/client/ui-workspace/src/client/rows/Rows.tsx` | 标题与副标题包进 `.sessionText`；`row.workspace` 有值时加 `css.withWorkspace` 并在标题下渲染 `<span className={css.workspace}>`；`SessionNodeItem` 与模块 JSDoc 补两行说明 |
+| `packages/client/ui-workspace/src/client/rows/Rows.module.css` | 新增 `.sessionRow.withWorkspace`（44px）、`.sessionText`（承接原 `.sessionRow .title` 的 `flex: 1` 与左右外边距）、`.sessionRow .title`（改 `flex: none; margin: 0`）、`.workspace`（12px/16px、tertiary）、`.sessionRow.withWorkspace .rowResting`（顶部对齐标题行）；`.sessionRow.archived .workspace` 跟随归档灰 |
+| `packages/client/ui-workspace/tests/tree.client.spec.ts`、`rows.client.spec.tsx`、`workspace-browser.client.spec.tsx`、`browser-styles.client.spec.ts` | `deriveFlat` 调用补 `noWorkspaces` 并新增工作区名/目录回退用例；`rows.client.spec.tsx` 的行内导航多一层 `parentElement`；`workspace-browser.client.spec.tsx` 两处「平铺后分组标题不存在」改成「行内出现工作区名」；`browser-styles.client.spec.ts` 的行高与标题外边距契约 |
+| `packages/client/ui-workspace/README.md`、`README.zh.md`、`README.i18n.yaml` | 单列表行标题下方标注工作区名、单列表行高 44px；改完用 `pnpm exec tsx scripts/verify-translation-pairing.ts --write packages/client/ui-workspace/README.md` 重新记录摘要 |
 
 核心就是这一段（合并后若被上游改回 `randomUUID`，把它换回来）：
 
@@ -144,3 +150,22 @@ pnpm exec tsx scripts/verify-translation-pairing.ts --write apps/desktop/README.
 判断真冲突还是假冲突：`git diff $base HEAD -- <file>` 只看到哈希行变动，就是假冲突；看到正文行变动才需要人工判断本地那句话怎么落位。
 
 顺序不能颠倒：本地补丁改动过的正文若被上游在同一段落重写，合并后要先确认补丁句子还在（例如 `git grep -n setFullscreen -- apps/desktop/README.md apps/desktop/README.zh.md`），再跑 `--write`；顺序反过来会把丢句子的文本盖章成「已确认」。
+
+## 单列表会话行标题下方显示工作区名（ui-workspace）
+
+需求：侧栏「视图选项 → 分组方式 → 单列表」时，每行会话标题下面用小一号字显示所属工作区名。平铺视图没有分组标题提供这个上下文，同名会话混在一起时认不出归属。
+
+为什么必须改上游：现有扩展点 `sidebar.session.row.leading` 与 `sidebar.session.row.trailing` 都是 `inline: true` 的行内图标位，且 `sidebar.session.row.trailing` 在悬停时会被隐藏；`sidebar.session.row.hover` 只作用于悬停卡片。没有承载「标题下方第二行文字」的插槽，所以改动落在 `packages/client/ui-workspace` 本体。
+
+实现：`deriveFlat` 多收 `workspaces`，用同文件已有的 `workspaceLabels()`（工作区标题；没有任何工作区列出该会话时退回其目录名）给每个 `SessionNode` 填 `workspace`。`SessionNodeItem` 只在有该字段时渲染第二行并加 `withWorkspace`：单列表行 44px，其余模式仍是 32px，分组视图与搜索结果不受影响。
+
+重建（只改客户端 bundle，不需要全量 build）：
+
+```powershell
+pnpm exec tsc -b packages/client/ui-workspace/tsconfig.json
+pnpm --filter @deepseek-ai/dsh-client-ui-workspace bundle
+(Select-String packages\client\ui-workspace\lib\client.js -Pattern 'withWorkspace' -SimpleMatch).Matches.Value   # 应出现
+pnpm exec vitest run packages/client/ui-workspace
+```
+
+生效要重启 DSH：host 启动时把每个插件的 client bundle 与 revision 记在内存里，浏览器刷新不会重新读盘。重启后侧栏切到「分组方式 → 单列表」，每行标题下应出现工作区名，行高约 44px；切回「按工作区」时行高仍是 32px。

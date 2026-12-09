@@ -78,6 +78,14 @@ export interface SessionNode {
   updatedAt: number
   /** Workspace root the Session works in; absent when the Host reports none or an empty path. */
   cwd?: string
+  /**
+   * Display name of the Workspace that lists the Session, or its directory
+   * label when none does. Only the flat list derives it, to name the Workspace
+   * under the title; a grouped row leaves it absent because its section header
+   * already names the group. Absent when neither a Workspace nor a directory
+   * names the Session.
+   */
+  workspace?: string
 }
 
 /** Session order selected by the Workspace browser. */
@@ -514,22 +522,26 @@ export function visibleSessionIds(
 
 /**
  * Derive flat rows from the browser's complete ordered Session ids, with
- * pinned rows fronted ahead of the supplied order.
+ * pinned rows fronted ahead of the supplied order. Each row also names the
+ * Workspace it belongs to, because no section header supplies that context.
  * @param list - sessions list snapshot used to select the ids.
  * @param sessionIds - complete account members in the selected order, including hidden archives.
  * @param rowState - registry-global pin and archive sets plus the archived filter.
  * @param statuses - unified UI status by Session.
- * @returns flat rows in sectioned order with current status indicators.
+ * @param workspaces - Workspace membership and display labels.
+ * @returns flat rows in sectioned order with current status indicators and Workspace names.
  */
 export function deriveFlat(
   list: SessionListState,
   sessionIds: readonly SessionId[],
   rowState: SessionRowState,
   statuses: SessionStatuses,
+  workspaces: readonly WorkspaceView[],
 ): SessionNode[] {
   const archived = new Set(rowState.archivedSessionIds)
   const pinned = new Set(rowState.pinnedSessionIds)
   const current = currentRowSessionId(list)
+  const labelOf = workspaceLabels(workspaces)
   const members = sessionIds.flatMap((id) => {
     const session = list.byId[id]
     return session !== undefined && sessionVisible(session, current, archived, rowState.archivedFilter)
@@ -537,7 +549,10 @@ export function deriveFlat(
       : []
   })
   return sectionMembers(members, pinned, archived)
-    .map(session => sessionNode(session, list, statuses, pinned, archived))
+    .map((session) => {
+      const label = labelOf(session)
+      return { ...sessionNode(session, list, statuses, pinned, archived), ...(label === '' ? {} : { workspace: label }) }
+    })
 }
 
 /** Display label of each Session's Workspace: its first Workspace's title, else its cwd label. */

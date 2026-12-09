@@ -17,6 +17,7 @@
   - `apps/desktop/src/main.ts`、`browser-guests.ts`、`ipc.ts`、`preload-app.ts`，以及 `apps/desktop/tests/browser-guests.spec.ts`、`preload-app.spec.ts`；
   - `apps/desktop/` 的三份 README（`README.md`、`README.zh.md`、`README.i18n.yaml`），为 preload 暴露面补了 `dshDesktop.window.setFullscreen` 一句；
   - `packages/client/ui-sidebar-browser/`（`src/types.ts` 与三份 README）；
+  - `packages/client/ui-workspace/`：单列表会话行标题下显示工作区名（`src/client/tree.ts`、`rows/WorkspaceBrowser.tsx`、`rows/Rows.tsx`、`rows/Rows.module.css`、对应 `tests/` 与三份 README）；
   - `.gitignore`（`.pnpm-tools/`、`_mytools/build/dsh-web*.log`、`.workbuddy/` 三行）。
 
 ## 多机使用

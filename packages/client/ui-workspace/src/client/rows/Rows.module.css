@@ -125,8 +125,43 @@
   gap: 0;
 }
 
-.sessionRow .title {
+/* The flat list names each Session's Workspace on a second line, inside the
+   same flexible cell, which makes the row 44px tall. Row details keep the
+   title's line so the time stays level with it. */
+.sessionRow.withWorkspace {
+  height: 44px;
+}
+
+.sessionRow.withWorkspace .rowResting {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+.sessionText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   margin: 0 12px 0 var(--dsh-sidebar-label-gap);
+}
+
+/* Hovering a session row marquees a title wider than its cell: the shared
+   hover marquee carries it at a constant speed to its far edge while the
+   pointer rests on the row, holds it there, fades the edges that still hide
+   text, and returns it to the start in one step when the pointer leaves. */
+.sessionRow .title {
+  flex: none;
+  margin: 0;
+}
+
+.workspace {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .slot {
@@ -199,14 +234,6 @@
   outline: none;
 }
 
-/* Hovering a session row marquees a title wider than its cell: the shared
-   hover marquee carries it at a constant speed to its far edge while the
-   pointer rests on the row, holds it there, fades the edges that still hide
-   text, and returns it to the start in one step when the pointer leaves. */
-.sessionRow .title {
-  flex: 1;
-}
-
 .meta {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -240,6 +267,7 @@
    over the sidebar fill). Archived search rows drop their meta line to the
    same step so both lines read as one unit. */
 .sessionRow.archived .title,
+.sessionRow.archived .workspace,
 .searchResultRow.archived .searchResultTitle,
 .searchResultRow.archived .searchResultWorkspace,
 .searchResultRow.archived .searchResultSnippet {

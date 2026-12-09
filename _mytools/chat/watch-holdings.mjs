@@ -16,11 +16,11 @@ const SUMMARY = process.argv.includes('--summary')
 const FORCE = process.argv.includes('--force')
 
 /** 需要单独点名关注的标的（代码）。 */
-const SPECIAL = new Set(['600941', '513330'])
+const SPECIAL = new Set(['000538', '561580', '515180'])
+/** 已挂卖单的目标价：代码 → 价格。关注行显示距成交的差距。 */
+const SELL_TARGETS = { '000538': 58.3, '561580': 1.31, '515180': 1.39 }
 /** 持仓之外要盯的标的：代码、名称、东财 secid、价格小数位。 */
-const EXTRA = [
-  { code: '00700', name: '腾讯控股', secid: '116.00700', decimals: 3 },
-]
+const EXTRA = []
 /** 大盘指数：secid → 简称。 */
 const INDEXES = [
   ['1.000001', '上证'],
@@ -150,27 +150,54 @@ if (indexes.length) {
   lines.push('大盘 ' + indexes.map((i) => `${i.label} ${sign(i.chgPct)}%`).join(' '))
 }
 
-const watch = [
-  ...rows.filter((r) => SPECIAL.has(r.code) || Math.abs(r.chgPct) >= 3),
-  ...extras,
-]
+const watch = rows.filter((r) => SPECIAL.has(r.code))
 for (const r of watch) {
   const pnl = r.cost > 0 ? ` 浮盈 ${((r.price / r.cost - 1) * 100).toFixed(1)}%` : ''
-  lines.push(`关注 ${r.name} ${r.price} ${sign(r.chgPct)}%${pnl}`)
+  const target = SELL_TARGETS[r.code]
+  const gap = Number.isFinite(target)
+    ? ` 卖${target} 差${((target / r.price - 1) * 100).toFixed(1)}%`
+    : ''
+  lines.push(`关注 ${r.name} ${r.price} ${sign(r.chgPct)}%${pnl}${gap}`)
 }
 
 // 与上次输出比对，没变化就不重复推
 const stateFile = join(dshHome, 'chat-watch-state.json')
-const body = lines.join('\n')
-if (!FORCE && existsSync(stateFile)) {
+let prev = null
+if (existsSync(stateFile)) {
   try {
-    const prev = JSON.parse(readFileSync(stateFile, 'utf8'))
-    if (prev.body === body) process.exit(0)
+    prev = JSON.parse(readFileSync(stateFile, 'utf8'))
   } catch (error) {
     // 状态文件损坏：照常输出
+    prev = null
   }
 }
 
+// 与上次相比，对今日盈亏贡献变化最大的一支（按金额，变化不足 200 元不列）
+if (prev?.chg) {
+  const deltas = rows
+    .filter((r) => Number.isFinite(prev.chg[r.code]))
+    .map((r) => ({
+      name: r.name,
+      money: ((r.chgPct - prev.chg[r.code]) / 100) * r.prevClose * r.qty,
+    }))
+    .sort((a, b) => Math.abs(b.money) - Math.abs(a.money))
+  const mover = deltas[0]
+  if (mover && Math.abs(mover.money) >= 200) {
+    lines.push(`变动 ${mover.name} ${yuan(mover.money)}`)
+  }
+}
+
+const body = lines.join('\n')
+if (!FORCE && prev?.body === body) process.exit(0)
+
 const clock = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 console.log(`${clock}\n${body}`)
-writeFileSync(stateFile, JSON.stringify({ body, at: new Date().toISOString() }), 'utf8')
+writeFileSync(
+  stateFile,
+  JSON.stringify({
+    body,
+    at: new Date().toISOString(),
+    chg: Object.fromEntries(rows.map((r) => [r.code, r.chgPct])),
+  }),
+  'utf8',
+)

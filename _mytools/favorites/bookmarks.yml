@@ -76,3 +76,27 @@ bookmarks:
     autoTags:
       - 教程
     addedAt: 2026-12-07T09:27:32.296Z
+  - id: 8dd21d1fe8d4
+    url: https://www.bilibili.com/video/BV1iHd2Y6EUd/?spm_id_from=333.337.search-card.all.click&vd_source=f7cf7de90459b8c6a73cd9bdf2093596
+    title: 鸣潮剧情演出
+    group: 游戏
+    autoTags:
+      - 参考
+      - 剧情演出
+    addedAt: 2026-12-08T07:56:23.642Z
+    updatedAt: 2026-12-09T07:37:08.697Z
+  - id: 9494a276d08f
+    url: https://www.bilibili.com/video/BV1YJYQzTESD/?spm_id_from=333.337.search-card.all.click&vd_source=f7cf7de90459b8c6a73cd9bdf2093596
+    title: 绝区零过场动画解析
+    group: 游戏
+    autoTags:
+      - 参考
+    addedAt: 2026-12-09T06:18:19.002Z
+    updatedAt: 2026-12-09T07:37:23.142Z
+  - id: ffb463c48f12
+    url: https://www.bilibili.com/video/BV198G56wEJF/?spm_id_from=333.337.search-card.all.click&vd_source=f7cf7de90459b8c6a73cd9bdf2093596
+    title: 站桩的对话演出分析
+    group: 游戏
+    autoTags:
+      - 参考
+    addedAt: 2026-12-09T07:36:59.697Z

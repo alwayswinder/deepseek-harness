@@ -93,6 +93,7 @@ const view = (expandedGroups: readonly string[] = [], ungroupedOrder?: readonly 
 })
 const noArchive: readonly SessionId[] = []
 const noWorkspaces: readonly WorkspaceView[] = []
+const noHidden: ReadonlySet<string> = new Set()
 const noAttention: SessionStatusSnapshot = new Map()
 const status = (
   pendingInteraction: SessionPendingInteraction | undefined,
@@ -150,7 +151,7 @@ describe('Session ordering', () => {
     const order = pinCurrentBlank(sessions.ids, sid('blank'))
     const state = rowState({ pinned: ['pin'] })
     const rows = mode === 'flat'
-      ? deriveFlat(sessions, order, state, noAttention, noWorkspaces)
+      ? deriveFlat(sessions, order, state, noAttention, noWorkspaces, noHidden)
       : deriveGroups(
         sessions,
         mode === 'workspace' ? [workspace('alpha', order)] : [],
@@ -179,7 +180,7 @@ describe('Session ordering', () => {
       ],
     }
     const order = orderByRecency(sessions.ids, sessions.byId)
-    expect(deriveFlat(sessions, order, state, noAttention, noWorkspaces).map(row => row.id))
+    expect(deriveFlat(sessions, order, state, noAttention, noWorkspaces, noHidden).map(row => row.id))
       .toEqual([sid('fresh-pin'), sid('stale-pin'), sid('plain')])
   })
 
@@ -256,7 +257,7 @@ describe('Session ordering', () => {
     const state = rowState({ pinned: ['source', 'other-pin'] })
     const order = reconcileManualOrder(sessions.ids, ['source', 'other-pin', 'ordinary'], sessions.byId, state)
     const rows = mode === 'flat'
-      ? deriveFlat(sessions, order, state, noAttention, noWorkspaces)
+      ? deriveFlat(sessions, order, state, noAttention, noWorkspaces, noHidden)
       : deriveGroups(
         sessions, mode === 'workspace' ? [workspace('alpha', order)] : [], state, noAttention,
         view([mode === 'workspace' ? 'alpha' : UNGROUPED_KEY], order),
@@ -268,9 +269,9 @@ describe('Session ordering', () => {
     const sessions = list(summary('plain', 1), summary('archived', 2))
     const members = sessionMemberIds(sessions)
     expect(members).toEqual(['plain', 'archived'])
-    expect(deriveFlat(sessions, members, rowState({ archived: ['archived'] }), noAttention, noWorkspaces).map(row => row.id))
+    expect(deriveFlat(sessions, members, rowState({ archived: ['archived'] }), noAttention, noWorkspaces, noHidden).map(row => row.id))
       .toEqual(['plain'])
-    expect(deriveFlat(sessions, members, rowState({ archived: ['archived'], archivedFilter: 'only' }), noAttention, noWorkspaces)
+    expect(deriveFlat(sessions, members, rowState({ archived: ['archived'], archivedFilter: 'only' }), noAttention, noWorkspaces, noHidden)
       .map(row => row.id)).toEqual(['archived'])
     expect(members).toEqual(['plain', 'archived'])
   })
@@ -303,7 +304,7 @@ describe('deriveGroups', () => {
       sessions, [workspace('project', ['awaiting'])], noRows, attention, view(['project']),
     )
     expect(grouped[0]!.sessions[0]).toMatchObject({ pendingInteraction: 'plan-review', running: true })
-    expect(deriveFlat(sessions, visibleSessionIds(sessions, noArchive, 'default'), noRows, attention, noWorkspaces)[0])
+    expect(deriveFlat(sessions, visibleSessionIds(sessions, noArchive, 'default'), noRows, attention, noWorkspaces, noHidden)[0])
       .toMatchObject({ pendingInteraction: 'plan-review', running: true })
   })
 
@@ -316,7 +317,7 @@ describe('deriveGroups', () => {
         status({ key: `${kind}:1`, kind, sessionId: awaiting.id } as SessionPendingInteraction),
       ]])
 
-      expect(deriveFlat(list(awaiting), [awaiting.id], noRows, attention, noWorkspaces)[0]?.pendingInteraction).toBe(kind)
+      expect(deriveFlat(list(awaiting), [awaiting.id], noRows, attention, noWorkspaces, noHidden)[0]?.pendingInteraction).toBe(kind)
     },
   )
 
@@ -394,7 +395,7 @@ describe('deriveGroups', () => {
     const plainNode = groups[0]!.sessions.find(session => session.id === plain.id)!
     expect(doneNode.completed).toBe(true)
     expect(plainNode.completed).toBe(false)
-    expect(deriveFlat(sessions, visibleSessionIds(sessions, noArchive, 'default'), noRows, statuses, noWorkspaces)
+    expect(deriveFlat(sessions, visibleSessionIds(sessions, noArchive, 'default'), noRows, statuses, noWorkspaces, noHidden)
       .find(node => node.id === done.id)!.completed).toBe(true)
     const search = searchResults(
       sessions, [workspace('first', ['done', 'plain'])], 'done', noArchive, 'default',
@@ -409,7 +410,7 @@ describe('deriveGroups', () => {
     const statuses: SessionStatusSnapshot = new Map([[failed.id, status(undefined, {
       completionUnread: unread, completionFailed: unread,
     })]])
-    const rows = deriveFlat(sessions, visibleSessionIds(sessions, noArchive, 'default'), noRows, statuses, noWorkspaces)
+    const rows = deriveFlat(sessions, visibleSessionIds(sessions, noArchive, 'default'), noRows, statuses, noWorkspaces, noHidden)
     expect(rows[0]).toMatchObject({ completed: unread, failed: unread })
     const search = searchResults(sessions, [], 'failed', noArchive, 'default', statuses, { items: [], hasMore: false }, 10)
     expect(search.items[0]).toMatchObject({ completed: unread, failed: unread })
@@ -450,7 +451,7 @@ describe('deriveGroups', () => {
     expect(groups[0]!.sessionCount).toBe(2)
     expect(groups[0]!.sessions[0]).toMatchObject({ running: false, runningSubagentCount: 1 })
     expect(groups[0]!.sessions[1]).toMatchObject({ running: false, runningSubagentCount: 1 })
-    expect(deriveFlat(sessions, visibleSessionIds(sessions, noArchive, 'default'), noRows, noAttention, noWorkspaces)
+    expect(deriveFlat(sessions, visibleSessionIds(sessions, noArchive, 'default'), noRows, noAttention, noWorkspaces, noHidden)
       .map(node => [node.id, node.runningSubagentCount])).toEqual([
       [parent.id, 1], [fork.id, 1],
     ])
@@ -468,7 +469,7 @@ describe('deriveGroups', () => {
 
     expect(groups[0]!.sessions.map(node => node.id)).toEqual([source.id])
     expect(groups[0]!.sessionCount).toBe(1)
-    expect(deriveFlat(sessions, visibleSessionIds(sessions, noArchive, 'default'), noRows, noAttention, noWorkspaces)
+    expect(deriveFlat(sessions, visibleSessionIds(sessions, noArchive, 'default'), noRows, noAttention, noWorkspaces, noHidden)
       .map(node => node.id)).toEqual([source.id])
     expect(searchResults(sessions, [], 'source', noArchive, 'default', noAttention, { items: [], hasMore: false }, 10)
       .items.map(item => item.id)).toEqual([source.id])
@@ -492,7 +493,7 @@ describe('deriveGroups', () => {
     ])
     const counts = (snapshot: SessionStatusSnapshot) => [
       deriveGroups(sessions, [workspace('first', ['parent'])], noRows, snapshot, view(['first']))[0]!.sessions[0]!.runningSubagentCount,
-      deriveFlat(sessions, [parent.id], noRows, snapshot, noWorkspaces)[0]!.runningSubagentCount,
+      deriveFlat(sessions, [parent.id], noRows, snapshot, noWorkspaces, noHidden)[0]!.runningSubagentCount,
       searchResults(sessions, [], 'parent', noArchive, 'default', snapshot, { items: [], hasMore: false }, 10).items[0]!.runningSubagentCount,
     ]
     expect(counts(statuses)).toEqual([1, 1, 1])
@@ -634,7 +635,9 @@ describe('deriveFlat', () => {
     const child = { ...summary('child', 30), parentId: parent.id }
     const tieB = summary('tie-b', 20)
     const tieA = summary('tie-a', 20)
-    const rows = deriveFlat(list(parent, child, tieB, tieA), [parent.id, tieA.id, child.id, tieB.id], noRows, noAttention, noWorkspaces)
+    const rows = deriveFlat(
+      list(parent, child, tieB, tieA), [parent.id, tieA.id, child.id, tieB.id], noRows, noAttention, noWorkspaces, noHidden,
+    )
     expect(rows.map(row => row.id)).toEqual([parent.id, tieA.id, child.id, tieB.id])
   })
 
@@ -655,7 +658,7 @@ describe('deriveFlat', () => {
     const source = summary('shared', 1)
     const child = summary('my-branch', 2)
     const branched = branchedList([source, child], child.id, { sourceSessionId: source.id })
-    const rows = deriveFlat(branched, [source.id, child.id], noRows, noAttention, noWorkspaces)
+    const rows = deriveFlat(branched, [source.id, child.id], noRows, noAttention, noWorkspaces, noHidden)
     expect(rows.every(row => !('fork' in row))).toBe(true)
     const groups = deriveGroups(branched, [workspace('first', ['shared', 'my-branch'])],
       noRows, noAttention, view(['first']))
@@ -666,7 +669,7 @@ describe('deriveFlat', () => {
     const currentBlank = { ...summary('current-blank', 9), blank: true, retainedBy: { mainView: 1 } }
     const staleBlank = { ...summary('stale-blank', 8), blank: true }
     const sessions = list(currentBlank, summary('real', 1), staleBlank)
-    const rows = deriveFlat(sessions, visibleSessionIds(sessions, noArchive, 'default'), noRows, noAttention, noWorkspaces)
+    const rows = deriveFlat(sessions, visibleSessionIds(sessions, noArchive, 'default'), noRows, noAttention, noWorkspaces, noHidden)
     expect(rows.map(row => row.id)).toEqual([currentBlank.id, sid('real')])
     expect(rows.map(row => row.title)).toEqual(['', 'real'])
     expect(rows.map(row => row.blank)).toEqual([true, false])
@@ -693,7 +696,7 @@ describe('deriveFlat', () => {
   it('leads the flat list with pinned rows in the supplied order', () => {
     const sessions = list(summary('a', 2), summary('b', 2), summary('c', 2), summary('d', 3))
     const rows = deriveFlat(
-      sessions, [sid('b'), sid('a'), sid('c'), sid('d')], rowState({ pinned: ['c', 'b', 'a'] }), noAttention, noWorkspaces,
+      sessions, [sid('b'), sid('a'), sid('c'), sid('d')], rowState({ pinned: ['c', 'b', 'a'] }), noAttention, noWorkspaces, noHidden,
     )
     expect(rows.map(row => [row.id, row.pinned])).toEqual([
       [sid('b'), true], [sid('a'), true], [sid('c'), true], [sid('d'), false],
@@ -702,8 +705,19 @@ describe('deriveFlat', () => {
 
   it('names each flat row by its Workspace, else its directory, and leaves unnamed rows without one', () => {
     const sessions = list(summary('owned', 1), summary('loose', 2, '/work/notes'), summary('bare', 3))
-    const rows = deriveFlat(sessions, sessions.ids, noRows, noAttention, [workspace('alpha', ['owned'])])
+    const rows = deriveFlat(sessions, sessions.ids, noRows, noAttention, [workspace('alpha', ['owned'])], noHidden)
     expect(rows.map(row => row.workspace)).toEqual(['alpha', 'notes', undefined])
+  })
+
+  it('drops hidden Sessions from the flat rows while they keep their slots', () => {
+    const kept = summary('kept', 2)
+    const hidden = summary('hidden', 3)
+    const sessions = list(kept, hidden)
+    const members = [hidden.id, kept.id]
+    expect(deriveFlat(sessions, members, noRows, noAttention, noWorkspaces, new Set(['hidden'])).map(row => row.id))
+      .toEqual([kept.id])
+    expect(deriveFlat(sessions, members, noRows, noAttention, noWorkspaces, noHidden).map(row => row.id))
+      .toEqual([hidden.id, kept.id])
   })
 })
 
@@ -1019,6 +1033,35 @@ describe('createWorkspaceViewStore', () => {
     expect(snapshot.groupExpansion).toEqual({ '': true, alpha: true })
     expect(snapshot.sessionOrderByAccount).toEqual({ alpha: ['alpha-session'] })
   })
+
+  it('hides and restores single-list Sessions without duplicating an entry', () => {
+    const store = createWorkspaceViewStore().create()
+    expect(store.getSnapshot().flatHiddenSessionIds).toBeUndefined()
+    store.actions.clearFlatHidden()
+    expect(store.getSnapshot().flatHiddenSessionIds).toBeUndefined()
+    store.actions.setFlatHidden('one', true)
+    store.actions.setFlatHidden('two', true)
+    store.actions.setFlatHidden('one', true)
+    expect(store.getSnapshot().flatHiddenSessionIds).toEqual(['one', 'two'])
+    store.actions.setFlatHidden('one', false)
+    expect(store.getSnapshot().flatHiddenSessionIds).toEqual(['two'])
+    store.actions.setFlatHidden('missing', false)
+    expect(store.getSnapshot().flatHiddenSessionIds).toEqual(['two'])
+    store.actions.clearFlatHidden()
+    expect(store.getSnapshot().flatHiddenSessionIds).toEqual([])
+  })
+
+  it('retains only hidden Sessions the account still knows', () => {
+    const store = createWorkspaceViewStore().create()
+    store.actions.retainFlatHidden(['one', 'two'])
+    expect(store.getSnapshot().flatHiddenSessionIds).toBeUndefined()
+    store.actions.setFlatHidden('one', true)
+    store.actions.setFlatHidden('gone', true)
+    store.actions.retainFlatHidden(['one', 'two'])
+    expect(store.getSnapshot().flatHiddenSessionIds).toEqual(['one'])
+    store.actions.retainFlatHidden(['one'])
+    expect(store.getSnapshot().flatHiddenSessionIds).toEqual(['one'])
+  })
 })
 
 describe('workspaceLabel', () => {
@@ -1054,5 +1097,5 @@ it('leaves unnamed history titles empty for locale-owned row labels', () => {
   delete item.title
   item.displayTitle = 'Default workspace'
   const sessions = list(item)
-  expect(deriveFlat(sessions, [item.id], noRows, noAttention, noWorkspaces)[0]?.title).toBe('')
+  expect(deriveFlat(sessions, [item.id], noRows, noAttention, noWorkspaces, noHidden)[0]?.title).toBe('')
 })

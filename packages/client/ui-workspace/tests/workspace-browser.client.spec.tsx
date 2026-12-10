@@ -1932,6 +1932,41 @@ describe('WorkspaceBrowser', () => {
     }
   })
 
+  it('hides single-list rows and restores every one of them from the view options', () => {
+    const b = mount({
+      useSessions: hook(sessionState([summary('kept', 10), summary('shown', 20)])),
+      useWorkspaces: hook(workspaceState([])),
+    })
+    const rows = () => screen.queryAllByRole('treeitem').filter(row => row.getAttribute('aria-expanded') === null)
+    act(() => { b.store.actions.setGroupBy('flat') })
+    expect(rows().map(row => row.textContent)).toEqual([
+      expect.stringContaining('shown'), expect.stringContaining('kept'),
+    ])
+    act(() => { b.store.actions.setFlatHidden('kept', true) })
+    expect(rows().map(row => row.textContent)).toEqual([expect.stringContaining('shown')])
+    fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '恢复单列表中隐藏的 1 个会话' }))
+    expect(rows().map(row => row.textContent)).toEqual([
+      expect.stringContaining('shown'), expect.stringContaining('kept'),
+    ])
+    expect(b.store.getSnapshot().flatHiddenSessionIds).toEqual([])
+  })
+
+  it('names the single-list hide when it empties the list and shows every Session again', () => {
+    const b = mount({
+      useSessions: hook(sessionState([summary('only', 10)])),
+      useWorkspaces: hook(workspaceState([])),
+    })
+    act(() => {
+      b.store.actions.setGroupBy('flat')
+      b.store.actions.setFlatHidden('only', true)
+    })
+    expect(screen.getByText('单列表中已隐藏 1 个会话')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '全部显示' }))
+    expect(screen.queryAllByRole('treeitem').filter(row => row.getAttribute('aria-expanded') === null)).toHaveLength(1)
+    expect(b.store.getSnapshot().flatHiddenSessionIds).toEqual([])
+  })
+
   it.each(['clear', 'escape', 'outside'] as const)('animates %s search dismissal without carrying spacing motion through the rail', (dismissal) => {
     vi.useFakeTimers()
     try {

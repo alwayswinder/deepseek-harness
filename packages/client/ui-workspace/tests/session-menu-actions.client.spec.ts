@@ -7,6 +7,7 @@ import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controlle
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { registerSessionMenus } from '../src/client/session-actions/context-menus.tsx'
 import { en, zh } from '../src/client/locales.ts'
+import type { SessionGroupBy } from '../src/client/stores.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { provideSessionStatus } from './session-status.client.ts'
 
@@ -31,12 +32,20 @@ function bench() {
     return source
   }
   ctx.provide('remoteAccess', { source: (_kind: string, _id: string, action: string) => access(action) } as never)
+  const view = createSnapshotStore<{ groupBy: SessionGroupBy; flatHiddenSessionIds?: string[] }>({ groupBy: 'workspace' })
+  const setHidden = vi.fn((sessionId: string, hidden: boolean) => {
+    view.update((draft) => {
+      const current = draft.flatHiddenSessionIds ?? []
+      draft.flatHiddenSessionIds = hidden ? [...current, sessionId] : current.filter(id => id !== sessionId)
+    })
+  })
   const actions = { pinSession: vi.fn(), unpinSession: vi.fn(), archiveSession: vi.fn(), unarchiveSession: vi.fn(),
-    forkSession: vi.fn(), requestSessionRename: vi.fn(), copySessionId: vi.fn(async () => {}), markSession: vi.fn() }
+    forkSession: vi.fn(), requestSessionRename: vi.fn(), copySessionId: vi.fn(async () => {}), markSession: vi.fn(),
+    flatList: { view, setHidden } }
   const fiber = ctx.plugin({ apply: (plugin: Context) => { registerSessionMenus(plugin, actions) } })
   const target = { kind: 'session' as const, value: { sessionId: brandString<SessionId>('background'), displayTitle: 'Background' } }
   const open = () => registry.resolve(target)
-  return { ctx, fiber, registry, locale, list, status, access, actions, target, open }
+  return { ctx, fiber, registry, locale, list, status, access, actions, view, target, open }
 }
 
 it('preserves built-in order, groups, icons, command identities, and captured action targets', async () => {
@@ -151,4 +160,38 @@ it('offers Copy Session ID in the Session Header menu for the captured Session',
   await b.fiber.dispose()
   expect(later.source.getSnapshot()).toEqual([])
   later.dispose()
+})
+
+it('offers the single-list hide only where the row disappears, and restores it elsewhere', async () => {
+  const b = bench()
+  await b.fiber.await()
+  const entryOf = (menu: ReturnType<typeof b.open>) =>
+    menu.source.getSnapshot().find(item => item.id === 'session.flat-hide/toggle')
+  const grouped = b.open()
+  expect(entryOf(grouped)).toBeUndefined()
+  grouped.dispose()
+
+  b.view.set({ groupBy: 'flat' })
+  const flat = b.open()
+  expect(entryOf(flat)).toMatchObject({ label: 'Hide in the single list', icon: { key: 'workspace.hideInFlatList' } })
+  flat.select('session.flat-hide/toggle')
+  expect(b.actions.flatList.setHidden).toHaveBeenCalledExactlyOnceWith('background', true)
+  flat.dispose()
+
+  b.view.set({ groupBy: 'workspace', flatHiddenSessionIds: ['background'] })
+  const restored = b.open()
+  expect(entryOf(restored)).toMatchObject({ label: 'Show in the single list', icon: { key: 'workspace.showInFlatList' } })
+  restored.select('session.flat-hide/toggle')
+  expect(b.actions.flatList.setHidden).toHaveBeenLastCalledWith('background', false)
+  restored.dispose()
+
+  // Archived rows are already out of the list: the entry leaves with them and
+  // returns when the row does.
+  b.view.set({ groupBy: 'workspace', flatHiddenSessionIds: ['background'] })
+  const archivedMenu = b.open()
+  b.list.set({ ...b.list.getSnapshot(), archivedSessionIds: [b.target.value.sessionId] })
+  expect(entryOf(archivedMenu)).toBeUndefined()
+  b.list.set({ ...b.list.getSnapshot(), archivedSessionIds: [] })
+  expect(entryOf(archivedMenu)).toMatchObject({ label: 'Show in the single list' })
+  archivedMenu.dispose()
 })

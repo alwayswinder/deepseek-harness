@@ -42,6 +42,14 @@
 | `packages/client/ui-workspace/src/client/rows/Rows.module.css` | 新增 `.sessionRow.withWorkspace`（44px）、`.sessionText`（承接原 `.sessionRow .title` 的 `flex: 1` 与左右外边距）、`.sessionRow .title`（改 `flex: none; margin: 0`）、`.workspace`（12px/16px、tertiary）、`.sessionRow.withWorkspace .rowResting`（顶部对齐标题行）；`.sessionRow.archived .workspace` 跟随归档灰 |
 | `packages/client/ui-workspace/tests/tree.client.spec.ts`、`rows.client.spec.tsx`、`workspace-browser.client.spec.tsx`、`browser-styles.client.spec.ts` | `deriveFlat` 调用补 `noWorkspaces` 并新增工作区名/目录回退用例；`rows.client.spec.tsx` 的行内导航多一层 `parentElement`；`workspace-browser.client.spec.tsx` 两处「平铺后分组标题不存在」改成「行内出现工作区名」；`browser-styles.client.spec.ts` 的行高与标题外边距契约 |
 | `packages/client/ui-workspace/README.md`、`README.zh.md`、`README.i18n.yaml` | 单列表行标题下方标注工作区名、单列表行高 44px；改完用 `pnpm exec tsx scripts/verify-translation-pairing.ts --write packages/client/ui-workspace/README.md` 重新记录摘要 |
+| `packages/client/ui-workspace/src/client/stores.ts` | `WorkspaceViewState` 加可选 `flatHiddenSessionIds`（单列表隐藏集合，与 `archivedFilter` 一样缺省即无）；actions 加 `setFlatHidden`、`retainFlatHidden`（只保留账号仍知道的 id）、`clearFlatHidden`。持久化键仍是 `dsh.workspace.view.v5`，旧快照缺该字段按空集读 |
+| `packages/client/ui-workspace/src/client/tree.ts` | `deriveFlat` 加第 6 个参数 `hiddenSessionIds: ReadonlySet<string>`，成员过滤时排除；被隐藏的会话在 `sessionIds` 里保留原位置，恢复后回到原位。恢复：删参数与该过滤条件 |
+| `packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx` | 读 `flatHiddenSessionIds` 生成 Set 与计数（`flatHiddenCount`），账号基线就绪后 `retainFlatHidden` 清理失效 id；`ViewOptionsMenu` 在有隐藏项时多一组「恢复单列表中隐藏的 {n} 个会话」；`EmptySessions` 在单列表被隐藏清空时提示数量并提供「全部显示」；`FlatList` 把 Set/计数/恢复回调传下去 |
+| `packages/client/ui-workspace/src/client/session-actions/context-menus.tsx` | 新增 `session.flat-hide` 菜单项（order 400，ID `session.flat-hide/toggle`）：单列表模式下对未归档行显示「在单列表中隐藏」，其余模式下仅对已隐藏行显示「在单列表中显示」；已归档行不提供。actions 参数加 `flatList: { view, setHidden }` |
+| `packages/client/ui-workspace/src/client/index.ts` | `contextMenu.icon` 注册 `workspace.hideInFlatList`（eye-off）与 `workspace.showInFlatList`（eye）；`registerSessionMenus` 调用补 `flatList: { view: viewInstance, setHidden }` |
+| `packages/client/ui-workspace/src/client/locales.ts` | 8 种语言各加 5 个键：`menu.hideInFlatList`、`menu.showInFlatList`、`viewOptions.showFlatHidden`、`empty.flatHidden`、`empty.showFlatHidden` |
+| `packages/client/ui-workspace/tests/tree.client.spec.ts`、`session-menu-actions.client.spec.ts`、`workspace-browser.client.spec.tsx` | `deriveFlat` 调用补 `noHidden`；新增隐藏行过滤与恢复原位、store 三个 action、菜单项按模式与归档态显隐、视图选项恢复、空态「全部显示」的用例 |
+| `packages/client/ui-workspace/README.md`、`README.zh.md`、`README.i18n.yaml` | 归档段之后补「单列表隐藏」一段（只影响单列表、保留归属与状态、可搜索、视图选项可全恢复、偏好本地）；改完用 `pnpm exec tsx scripts/verify-translation-pairing.ts --write packages/client/ui-workspace/README.md` 重新记录摘要 |
 
 核心就是这一段（合并后若被上游改回 `randomUUID`，把它换回来）：
 

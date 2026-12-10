@@ -22,6 +22,7 @@ import { WorkspaceDialogs } from './WorkspaceDialogs.tsx'
 import {
   AnimatedRows, HoverCardGroup, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
   IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular,
+  IconEyeOffOutlineRegular, IconEyeOutlineRegular,
   IconFlatListOutlineRegular, IconFolderCloseRegular, IconProjectAddOutlineRegular,
   IconQueueOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular,
   IconWorkspaceTreeOutlineRegular, Menu, Tooltip,
@@ -53,6 +54,8 @@ const EXPAND_SLIDE_MS = 300
 const SEARCH_DEBOUNCE_MS = 250
 /** `session.search` wire bound, measured in JavaScript UTF-16 code units. */
 const SEARCH_QUERY_MAX_CODE_UNITS = 500
+/** Stable "no Session hidden from the single list" value for snapshots written before the preference existed. */
+const NO_FLAT_HIDDEN: readonly string[] = []
 /** Non-blank Session rows visible per Workspace while no Session raises its watermark. */
 const SESSION_WATERMARK_BASE = 5
 /** Highest watermark that attention-bearing Sessions raise automatically; Show more and search reveals may exceed it. */
@@ -141,13 +144,19 @@ function useNativeDragAcceptance(active: boolean): void {
 }
 
 /** Grouping, ordering, and archived-filter menu; own open state so it resets with the wide chrome. */
-function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrderPick, onArchivedFilterPick, t }: {
+function ViewOptionsMenu({
+  groupBy, orderBy, archivedFilter, flatHiddenCount, onGroupPick, onOrderPick, onArchivedFilterPick,
+  onRestoreFlatHidden, t,
+}: {
   groupBy: SessionGroupBy
   orderBy: SessionOrderBy
   archivedFilter: ArchivedFilter
+  /** Sessions the single list hides; the restore entry appears only while it is nonzero. */
+  flatHiddenCount: number
   onGroupPick: (mode: SessionGroupBy) => void
   onOrderPick: (mode: SessionOrderBy) => void
   onArchivedFilterPick: (filter: ArchivedFilter) => void
+  onRestoreFlatHidden: () => void
   t: WorkspaceBrowserProps['t']
 }) {
   const [open, setOpen] = useState(false)
@@ -158,8 +167,9 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrde
     else if (id === 'hide-archived') onArchivedFilterPick('default')
     else if (id === 'show-archived') onArchivedFilterPick('show')
     else if (id === 'only-archived') onArchivedFilterPick('only')
+    else if (id === 'restore-flat-hidden') onRestoreFlatHidden()
     setOpen(false)
-  }, [onArchivedFilterPick, onGroupPick, onOrderPick])
+  }, [onArchivedFilterPick, onGroupPick, onOrderPick, onRestoreFlatHidden])
   return (
     <Menu
       open={open}
@@ -178,6 +188,14 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrde
         { id: 'hide-archived', label: t('viewOptions.hideArchived'), icon: <IconArchiveOffOutlineRegular /> },
         { id: 'show-archived', label: t('viewOptions.showArchived'), icon: <IconQueueOutlineRegular /> },
         { id: 'only-archived', label: t('viewOptions.onlyArchived'), icon: <IconArchiveCheckOutlineRegular /> },
+        ...(flatHiddenCount === 0 ? [] : [
+          { type: 'separator' as const, id: 'flat-hidden-separator' },
+          {
+            id: 'restore-flat-hidden',
+            label: t('viewOptions.showFlatHidden', { n: flatHiddenCount }),
+            icon: <IconEyeOutlineRegular />,
+          },
+        ]),
       ]}
       selectedIds={[
         groupBy,
@@ -298,9 +316,28 @@ type SessionTreeProps = Pick<
   onSessionRevealed: (sessionId: SessionId) => void
 }
 
-/** The list-empty placeholder — a glyph over the text; the archived-only view names its filter and offers the way back. */
-function EmptySessions({ rowState, onLeaveArchivedOnly, t }: Pick<SessionTreeProps, 'rowState' | 'onLeaveArchivedOnly' | 't'>) {
+/**
+ * The list-empty placeholder — a glyph over the text; the archived-only view
+ * names its filter, and a single list whose whole account is hidden names that
+ * preference, each offering the way back.
+ */
+function EmptySessions({ rowState, flatHidden, onLeaveArchivedOnly, t }:
+Pick<SessionTreeProps, 'rowState' | 'onLeaveArchivedOnly' | 't'> & {
+  /** Sessions the single list hides and the way back; absent where the view lists them. */
+  flatHidden?: { count: number; restore: () => void } | undefined
+}) {
   const archivedOnly = rowState.archivedFilter === 'only'
+  if (!archivedOnly && flatHidden !== undefined && flatHidden.count > 0) {
+    return (
+      <div className={css.emptyState} data-row-key="empty">
+        <IconEyeOffOutlineRegular size={24} />
+        <div>{t('empty.flatHidden', { n: flatHidden.count })}</div>
+        <button type="button" className={css.emptyAction} onClick={flatHidden.restore}>
+          {t('empty.showFlatHidden')}
+        </button>
+      </div>
+    )
+  }
   return (
     <div className={css.emptyState} data-row-key="empty">
       {archivedOnly ? <IconArchiveOutlineRegular size={24} /> : <IconQueueOutlineRegular size={24} />}
@@ -705,6 +742,7 @@ function SessionTree({
 function FlatList({
   list, sessionIds, rowState, onLeaveArchivedOnly, useSessionStatus, useSessionAccess, open, onSessionRenameRequest,
   usePanelInfo, setSessionOrder, workspaceReady, animationResetKey, workspaces,
+  hiddenSessionIds, hiddenCount, onRestoreHidden,
   revealSessionId, onSessionRevealed, renderSlot, renderFactorySlot, useContextMenuOpener, useContextMenu, home, t,
 }: Pick<
   SessionTreeProps,
@@ -728,13 +766,19 @@ function FlatList({
 > & {
   list: SessionListState
   sessionIds: readonly SessionId[]
+  /** Sessions this list hides; they keep their slots in `sessionIds`. */
+  hiddenSessionIds: ReadonlySet<string>
+  /** How many of `sessionIds` this list hides, for the empty-list placeholder. */
+  hiddenCount: number
+  /** Show every hidden Session again. */
+  onRestoreHidden: () => void
 }) {
   const revealSession = useCallback((node: SessionNode): void => { onSessionRevealed(node.id) }, [onSessionRevealed])
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const statuses = useSessionStatus(s => s)
   const rows = useMemo(
-    () => deriveFlat(list, sessionIds, rowState, statuses, workspaces),
-    [list, sessionIds, rowState, statuses, workspaces],
+    () => deriveFlat(list, sessionIds, rowState, statuses, workspaces, hiddenSessionIds),
+    [hiddenSessionIds, list, sessionIds, rowState, statuses, workspaces],
   )
   const [drag, setDrag] = useState<DragState | null>(null)
   const dropCommitted = useRef(false)
@@ -761,7 +805,12 @@ function FlatList({
         resetKey={animationResetKey}
       >
         {rows.length === 0 && (
-          <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
+          <EmptySessions
+            rowState={rowState}
+            flatHidden={{ count: hiddenCount, restore: onRestoreHidden }}
+            onLeaveArchivedOnly={onLeaveArchivedOnly}
+            t={t}
+          />
         )}
         {rows.map((node) => {
           const active = drag !== null && drag.pinned === node.pinned
@@ -1022,6 +1071,12 @@ export function WorkspaceBrowser({
     [orderState, archivedFilter],
   )
   const flatMemberIds = useMemo(() => sessionMemberIds(list), [list])
+  const flatHiddenIds = useStore(s => s.flatHiddenSessionIds) ?? NO_FLAT_HIDDEN
+  const flatHiddenSessionIds = useMemo(() => new Set(flatHiddenIds), [flatHiddenIds])
+  const flatHiddenCount = useMemo(
+    () => flatMemberIds.filter(id => flatHiddenSessionIds.has(id)).length,
+    [flatHiddenSessionIds, flatMemberIds],
+  )
   const orderedWorkspaces = useMemo(() => workspaces.map((workspace) => {
     const memberIds = workspace.sessionIds
     const baseOrder = orderBy === 'updated'
@@ -1066,6 +1121,12 @@ export function WorkspaceBrowser({
       ...workspaces.map(workspace => workspace.workspaceId),
     ])
   }, [actions.retainAccountKeys, workspacePhase, workspaces])
+  useEffect(() => {
+    // Only a loaded account proves a hidden Session is gone; a partial list
+    // would otherwise drop the preference for Sessions still on their way.
+    if (list.phase !== 'ready' || workspacePhase !== 'ready') return
+    actions.retainFlatHidden(flatMemberIds)
+  }, [actions.retainFlatHidden, flatMemberIds, list.phase, workspacePhase])
   useEffect(() => {
     if (list.phase !== 'ready' || workspaceReady || orderBy !== 'manual' || currentBlank === undefined) return
     // A first prompt can end blank pinning before the Workspace baseline arrives.
@@ -1335,9 +1396,11 @@ export function WorkspaceBrowser({
               groupBy={groupBy}
               orderBy={orderBy}
               archivedFilter={archivedFilter}
+              flatHiddenCount={flatHiddenCount}
               onGroupPick={actions.setGroupBy}
               onOrderPick={pickOrder}
               onArchivedFilterPick={actions.setArchivedFilter}
+              onRestoreFlatHidden={actions.clearFlatHidden}
               t={t}
             />
           )}
@@ -1423,6 +1486,9 @@ export function WorkspaceBrowser({
                 usePanelInfo={usePanelInfo}
                 list={list}
                 sessionIds={orderedFlatSessionIds}
+                hiddenSessionIds={flatHiddenSessionIds}
+                hiddenCount={flatHiddenCount}
+                onRestoreHidden={actions.clearFlatHidden}
                 rowState={rowState}
                 onLeaveArchivedOnly={leaveArchivedOnly}
                 workspaceReady={workspaceReady}

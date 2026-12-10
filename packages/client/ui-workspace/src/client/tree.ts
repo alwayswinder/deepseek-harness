@@ -524,11 +524,14 @@ export function visibleSessionIds(
  * Derive flat rows from the browser's complete ordered Session ids, with
  * pinned rows fronted ahead of the supplied order. Each row also names the
  * Workspace it belongs to, because no section header supplies that context.
+ * Sessions hidden from this view stay out of the rows but keep their slots in
+ * the supplied order, so restoring one brings it back to its place.
  * @param list - sessions list snapshot used to select the ids.
  * @param sessionIds - complete account members in the selected order, including hidden archives.
  * @param rowState - registry-global pin and archive sets plus the archived filter.
  * @param statuses - unified UI status by Session.
  * @param workspaces - Workspace membership and display labels.
+ * @param hiddenSessionIds - Sessions this view hides; every other derivation still lists them.
  * @returns flat rows in sectioned order with current status indicators and Workspace names.
  */
 export function deriveFlat(
@@ -537,6 +540,7 @@ export function deriveFlat(
   rowState: SessionRowState,
   statuses: SessionStatuses,
   workspaces: readonly WorkspaceView[],
+  hiddenSessionIds: ReadonlySet<string>,
 ): SessionNode[] {
   const archived = new Set(rowState.archivedSessionIds)
   const pinned = new Set(rowState.pinnedSessionIds)
@@ -544,7 +548,8 @@ export function deriveFlat(
   const labelOf = workspaceLabels(workspaces)
   const members = sessionIds.flatMap((id) => {
     const session = list.byId[id]
-    return session !== undefined && sessionVisible(session, current, archived, rowState.archivedFilter)
+    return session !== undefined && !hiddenSessionIds.has(id)
+      && sessionVisible(session, current, archived, rowState.archivedFilter)
       ? [session]
       : []
   })

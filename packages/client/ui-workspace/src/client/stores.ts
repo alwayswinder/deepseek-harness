@@ -28,6 +28,11 @@ type WorkspaceViewState = {
   sessionOrderByAccount: Record<string, string[]>
   /** Archived-row visibility; omitted in pre-filter v5 snapshots and read as 'default'. */
   archivedFilter?: ArchivedFilter
+  /**
+   * Sessions hidden from the single-list view; grouped views still list them.
+   * Omitted in snapshots written before this preference existed and read as none.
+   */
+  flatHiddenSessionIds?: string[]
 }
 
 type SessionOrderSource = {
@@ -73,6 +78,9 @@ type WorkspaceViewActions = {
     source: SessionOrderSource,
   ) => void
   setArchivedFilter: (draft: WorkspaceViewState, filter: ArchivedFilter) => void
+  setFlatHidden: (draft: WorkspaceViewState, sessionId: string, hidden: boolean) => void
+  retainFlatHidden: (draft: WorkspaceViewState, sessionIds: readonly string[]) => void
+  clearFlatHidden: (draft: WorkspaceViewState) => void
 }
 
 /** Copy read-only projections into the persisted mutable store representation. */
@@ -144,6 +152,24 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
         }
       },
       setArchivedFilter: (d, filter: ArchivedFilter) => { d.archivedFilter = filter },
+      setFlatHidden: (d, sessionId: string, hidden: boolean) => {
+        const current = d.flatHiddenSessionIds ?? []
+        if (!hidden) {
+          d.flatHiddenSessionIds = current.filter(id => id !== sessionId)
+          return
+        }
+        if (!current.includes(sessionId)) d.flatHiddenSessionIds = [...current, sessionId]
+      },
+      retainFlatHidden: (d, sessionIds: readonly string[]) => {
+        const current = d.flatHiddenSessionIds
+        if (current === undefined) return
+        const retained = new Set(sessionIds)
+        const next = current.filter(id => retained.has(id))
+        if (next.length !== current.length) d.flatHiddenSessionIds = next
+      },
+      clearFlatHidden: (d) => {
+        if ((d.flatHiddenSessionIds ?? []).length > 0) d.flatHiddenSessionIds = []
+      },
     },
   })
 }

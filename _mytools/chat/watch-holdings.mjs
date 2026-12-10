@@ -16,9 +16,9 @@ const SUMMARY = process.argv.includes('--summary')
 const FORCE = process.argv.includes('--force')
 
 /** 需要单独点名关注的标的（代码）。 */
-const SPECIAL = new Set(['000538', '561580', '515180'])
+const SPECIAL = new Set(['000538', '561580', '515180', '002027'])
 /** 已挂卖单的目标价：代码 → 价格。关注行显示距成交的差距。 */
-const SELL_TARGETS = { '000538': 58.3, '561580': 1.31, '515180': 1.39 }
+const SELL_TARGETS = { '000538': 58.3, '561580': 1.31, '515180': 1.39, '002027': 5.72 }
 /** 持仓之外要盯的标的：代码、名称、东财 secid、价格小数位。 */
 const EXTRA = []
 /** 大盘指数：secid → 简称。 */
@@ -150,14 +150,22 @@ if (indexes.length) {
   lines.push('大盘 ' + indexes.map((i) => `${i.label} ${sign(i.chgPct)}%`).join(' '))
 }
 
-const watch = rows.filter((r) => SPECIAL.has(r.code))
-for (const r of watch) {
+const watch = rows
+  .filter((r) => SPECIAL.has(r.code))
+  .map((r) => {
+    const target = SELL_TARGETS[r.code]
+    return {
+      r,
+      target,
+      gapPct: Number.isFinite(target) ? (target / r.price - 1) * 100 : null,
+    }
+  })
+  .filter((w) => w.gapPct !== null && w.gapPct <= 1)
+for (const w of watch) {
+  const r = w.r
   const pnl = r.cost > 0 ? ` 浮盈 ${((r.price / r.cost - 1) * 100).toFixed(1)}%` : ''
-  const target = SELL_TARGETS[r.code]
-  const gap = Number.isFinite(target)
-    ? ` 卖${target} 差${((target / r.price - 1) * 100).toFixed(1)}%`
-    : ''
-  lines.push(`关注 ${r.name} ${r.price} ${sign(r.chgPct)}%${pnl}${gap}`)
+  const gapText = w.gapPct <= 0 ? '已到' : `差${w.gapPct.toFixed(1)}%`
+  lines.push(`关注 ${r.name} ${r.price} ${sign(r.chgPct)}%${pnl} 卖${w.target} ${gapText}`)
 }
 
 // 与上次输出比对，没变化就不重复推

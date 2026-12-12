@@ -21,17 +21,10 @@ const SPECIAL = new Set(['000538', '561580', '515180', '002027', '600941'])
 const SELL_TARGETS = { '000538': 59.52, '561580': 1.31, '515180': 1.39, '002027': 5.69, '600941': 108.6 }
 /** 持仓之外要盯的标的：代码、名称、东财 secid、价格小数位。 */
 const EXTRA = []
-/** 分批买入计划：代码 → 触发价与金额。跌破档位只提示一次，回到上方后重置。 */
+/** 分批买入计划。tiers 为固定档位；stepPct 表示按持仓成本每跌 N% 自动生成一档。 */
 const BUY_PLAN = {
-  '159915': [
-    { price: 2.305, amount: 10000 },
-    { price: 2.236, amount: 10000 },
-  ],
-  '513530': [
-    { price: 1.435, amount: 10000 },
-    { price: 1.398, amount: 10000 },
-    { price: 1.362, amount: 10000 },
-  ],
+  '159915': { tiers: [{ price: 2.305, amount: 10000 }, { price: 2.236, amount: 10000 }] },
+  '513530': { stepPct: 2.5, amount: 10000, count: 8 },
 }
 /** 大盘指数：secid → 简称。 */
 const INDEXES = [
@@ -208,12 +201,23 @@ if (prev?.chg) {
 }
 
 // 分批买入提醒：跌破档位只提示一次，回到档位上方后重置
+function buyTiers(row, plan) {
+  if (plan.tiers) return plan.tiers
+  if (!plan.stepPct || !Number.isFinite(row.cost) || row.cost <= 0) return []
+  const out = []
+  for (let i = 1; i <= (plan.count ?? 6); i++) {
+    const price = Number((row.cost * (1 - (plan.stepPct * i) / 100)).toFixed(3))
+    out.push({ price, amount: plan.amount })
+  }
+  return out
+}
+
 const buyTriggered = new Set(Array.isArray(prev?.buyTriggered) ? prev.buyTriggered : [])
 let buyStateChanged = false
-for (const [code, tiers] of Object.entries(BUY_PLAN)) {
+for (const [code, plan] of Object.entries(BUY_PLAN)) {
   const row = rows.find((r) => r.code === code)
   if (!row) continue
-  for (const tier of tiers) {
+  for (const tier of buyTiers(row, plan)) {
     const key = `${code}:${tier.price}`
     if (row.price <= tier.price) {
       if (!buyTriggered.has(key)) {

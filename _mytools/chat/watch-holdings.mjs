@@ -21,6 +21,13 @@ const SPECIAL = new Set(['000538', '561580', '515180', '002027', '600941'])
 const SELL_TARGETS = { '000538': 59.52, '561580': 1.31, '515180': 1.39, '002027': 5.69, '600941': 108.6 }
 /** 持仓之外要盯的标的：代码、名称、东财 secid、价格小数位。 */
 const EXTRA = []
+/** 分批买入计划：代码 → 触发价与金额。跌破档位只提示一次，回到上方后重置。 */
+const BUY_PLAN = {
+  '159915': [
+    { price: 2.305, amount: 10000 },
+    { price: 2.236, amount: 10000 },
+  ],
+}
 /** 大盘指数：secid → 简称。 */
 const INDEXES = [
   ['1.000001', '上证'],
@@ -195,8 +202,28 @@ if (prev?.chg) {
   }
 }
 
+// 分批买入提醒：跌破档位只提示一次，回到档位上方后重置
+const buyTriggered = new Set(Array.isArray(prev?.buyTriggered) ? prev.buyTriggered : [])
+let buyStateChanged = false
+for (const [code, tiers] of Object.entries(BUY_PLAN)) {
+  const row = rows.find((r) => r.code === code)
+  if (!row) continue
+  for (const tier of tiers) {
+    const key = `${code}:${tier.price}`
+    if (row.price <= tier.price) {
+      if (!buyTriggered.has(key)) {
+        lines.push(`买入 ${row.name} ${row.price} ≤${tier.price} 可补${tier.amount / 10000}万`)
+        buyTriggered.add(key)
+        buyStateChanged = true
+      }
+    } else if (buyTriggered.delete(key)) {
+      buyStateChanged = true
+    }
+  }
+}
+
 const body = lines.join('\n')
-if (!FORCE && prev?.body === body) process.exit(0)
+if (!FORCE && !buyStateChanged && prev?.body === body) process.exit(0)
 
 const clock = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 console.log(`${clock}\n${body}`)
@@ -206,6 +233,7 @@ writeFileSync(
     body,
     at: new Date().toISOString(),
     chg: Object.fromEntries(rows.map((r) => [r.code, r.chgPct])),
+    buyTriggered: [...buyTriggered],
   }),
   'utf8',
 )

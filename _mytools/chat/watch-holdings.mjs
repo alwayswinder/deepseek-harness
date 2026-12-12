@@ -27,6 +27,11 @@ const BUY_PLAN = {
     { price: 2.305, amount: 10000 },
     { price: 2.236, amount: 10000 },
   ],
+  '513530': [
+    { price: 1.435, amount: 10000 },
+    { price: 1.398, amount: 10000 },
+    { price: 1.362, amount: 10000 },
+  ],
 }
 /** 大盘指数：secid → 简称。 */
 const INDEXES = [

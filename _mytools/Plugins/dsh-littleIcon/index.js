@@ -740,8 +740,13 @@ function readCommand(path) {
  *   than as a rejection.
  */
 function execGit(cwd, args, timeoutMs = GIT_TIMEOUT_MS) {
+  // The credential pattern also matches GIT_CONFIG_KEY_n, so an inherited indexed
+  // configuration loses its keys while GIT_CONFIG_COUNT and the values survive, and
+  // git exits 128 with `missing config key GIT_CONFIG_KEY_0`. Drop that whole family
+  // instead: these reads use the repository's own configuration.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => (
     value !== undefined && !/(?:KEY|SECRET|TOKEN|PASSWORD)/iu.test(key)
+    && !/^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/iu.test(key)
   )))
   // A pull has no terminal to answer a credential prompt. Refuse interactivity
   // explicitly so authentication trouble returns through the page instead of

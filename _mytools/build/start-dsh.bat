@@ -61,6 +61,14 @@ rem Remove injected launch variables that can interfere with the pnpm shim.
 set "NODE_OPTIONS="
 set "CODEBUDDY_SESSION_ID="
 set "CLAUDE_SESSION_ID="
+rem Ambient Git indexed configuration from a parent agent host (Codex exports
+rem GIT_CONFIG_COUNT with GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n) breaks every git
+rem this tree spawns: the harness subprocess credential scrub drops names matching
+rem /KEY/i, so the keys disappear while the count and values survive, and git
+rem exits 128 with "error: missing config key GIT_CONFIG_KEY_0". The pet Git page
+rem then reports the working directory as not being inside a repository.
+rem Clear the whole family so the harness and every child see a normal git.
+for /f "delims==" %%V in ('set GIT_CONFIG_ 2^>nul') do set "%%V="
 
 rem Clear stale npm/npx injects inherited from a parent npm process. They make
 rem npm's launcher resolve itself against this repository root, where

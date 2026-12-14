@@ -27,6 +27,14 @@ for %%I in ("%~dp0..\..") do set "DSH_REPO=%%~fI"
 
 set "NODE_OPTIONS="
 set "ELECTRON_RUN_AS_NODE="
+rem Ambient Git indexed configuration from a parent agent host (Codex exports
+rem GIT_CONFIG_COUNT with GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n) breaks every git
+rem this tree spawns: the harness subprocess credential scrub drops names matching
+rem /KEY/i, so the keys disappear while the count and values survive, and git
+rem exits 128 with "error: missing config key GIT_CONFIG_KEY_0". The pet Git page
+rem then reports the working directory as not being inside a repository.
+rem Clear the whole family so the harness and every child see a normal git.
+for /f "delims==" %%V in ('set GIT_CONFIG_ 2^>nul') do set "%%V="
 rem Share the configured Harness home so Desktop sees the same Web sessions and
 rem settings. Resolve blank, tilde, and relative values before changing cwd.
 set "DSH_HOME_DIR="

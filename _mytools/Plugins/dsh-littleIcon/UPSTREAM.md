@@ -19,7 +19,7 @@
 | `apps/desktop/src/preload-app.ts` | `createProductApi()` 里加 `window: { setFullscreen: (...) => ipcRenderer.invoke(DESKTOP_IPC.windowSetFullscreen, fullscreen) }` |
 | `apps/desktop/tests/preload-app.spec.ts` | 新增 1 条断言：`dshDesktop.window.setFullscreen(true)` 恰好以 `windowSetFullscreen, true` 调一次 IPC，并回传主进程的答案 |
 | `apps/desktop/README.md`、`apps/desktop/README.zh.md` | preload 暴露面那一段补一句 `dshDesktop.window.setFullscreen(boolean)` 的用途；改完用 `pnpm exec tsx scripts/verify-translation-pairing.ts --write apps/desktop/README.md` 重新记录摘要 |
-| `packages/experimental/cua-windows/native/entry/ShellBroker.cs` | `Launch` 不再硬编码 `ShellWindows` 的 CLSID `{9BA05972-F6A8-11CF-A442-00A0C90A8F39}`（它的 LocalServer 是 `rundll32.exe shell32.dll,SHCreateLocalServerRunDll`，激活返回 `0x80070005`），改用 `Type.GetTypeFromProgID("Shell.Application")`（CLSID `{13709620-C279-11CE-A49E-444553540000}`）+ 反射 `InvokeMember("ShellExecute", ...)`；`dynamic` 对 `__ComObject` 会抛 RuntimeBinderException，必须走反射 |
+| ~~`packages/experimental/cua-windows/native/entry/ShellBroker.cs`~~ | **2026-12-14 随上游退休，不再需要**：上游 0.3.0 删掉 `ShellBroker`，改用新增的 `ShellLaunch.cs`（`ShellExecuteExW`）启动应用，不再经过 COM 激活，本补丁针对的根因（`ShellWindows` 的 LocalServer 激活返回 `0x80070005`）不复存在。合并到 0.3.0 时直接 `git rm` 该文件、采用上游 `ShellLaunch.cs`；如果日后上游又改回 COM 方案，再按下面这行恢复 |
 | `packages/experimental/cua-windows/native/entry/WindowCapture.cs` | 截图的尺寸基准从 WGC 的 `item.Size` 改成 DWM geometry：`item.Size` 比 `DWMWA_EXTENDED_FRAME_BOUNDS` 大 16x8（125% 缩放下的边框环），`frame.ContentSize` 才等于 DWM bounds。`:84` 改成与 `geometry.Pixels` 比较；编码前若 surface 比 geometry 大，用 `encoder.BitmapTransform.Bounds` 裁掉多出的边框环，`pixelWidth/pixelHeight` 回报裁剪后的尺寸 |
 | `packages/deliverables/workspace-changes/src/git.ts` | 新增 `headCommit()`（`git rev-parse --verify --quiet HEAD`）与 `unpushedCommits()`（`git rev-list --count @{upstream}..HEAD`）；无首次提交、无 upstream、分离 HEAD 三种情况都返回 `null`，只按退出码判断、不抛错 |
 | `packages/deliverables/workspace-changes/src/recorder.ts` | `Baseline` 记下轮首 HEAD；`start()` 里轮首快照与 `headCommit()` 并行（两者都不写 HEAD/index）；`record()` 在文件列表为空时读 HEAD 是否移动，移动则把未推送提交数写进摘要的 `unpushed`，并把「空列表 + 有未推送」也算作要发布的事件；读取失败只 warn，不影响本轮改动列表 |
@@ -140,6 +140,35 @@ dotnet publish native\entry\CuaWindows.csproj -c Release -r win-x64 --self-conta
 publish 前先 `Get-Process dsh-cua-windows | Stop-Process -Force`，否则旧 helper 锁着 `dsh-cua-windows.dll`，MSB3026 重试十次后失败。
 
 另有一处**不是上游问题**、但同样决定 helper 能否工作：从工作区构建出来的 exe 会继承仓库根的 Low 完整性标签（DSH 的 Windows 沙箱打的），进程也就以 Low 运行，UIPI 让它读不了任何正常窗口。`_mytools\build\fix-cua-integrity.ps1` 给 `native\bin` 设显式 High 标签，`start-desktop.bat` 与 `start-dsh.bat` 每次启动都跑一遍（幂等）。换机器或重新 clone 后第一次构建 helper 之前，这个脚本要先跑过。
+
+## DSH 大版本升级时的插件兼容处理（2026-12-14，0.2.3-alpha.4 → 0.3.0-rc.1）
+
+DSH 拒绝加载声明要求与运行版本不符的插件：manifest 有 `engines.dsh` 时只按它判定，否则 `peerDependencies` 里每个 `@deepseek-ai/dsh` / `@deepseek-ai/dsh-*` 都必须满足运行版本（`peerDependenciesMeta.optional` 不豁免）。判定在 `packages/boot/app-boot/src/plugin-compatibility.ts`。`^0.2.x` 这种写法天然拒绝 0.3.0，所以每次跨大版本升级都要把 profile 里的插件过一遍。
+
+本轮被拒并已处理：
+
+| 插件 | 原版本 / 原声明 | 处理 |
+| --- | --- | --- |
+| `@deepseek-ai/dsh-feishu` | `0.2.3-alpha.3`，peer 精确到 `0.2.3-alpha.3` | 升到 `0.3.0-rc.1`（它的 peer 精确到 `0.3.0-rc.1`） |
+| `ds-harness-remote` | `0.6.9`，所有 peer 上限 `<0.2.4-0` | 升到 `0.6.11`（peer 增加 `>=0.3.0-alpha.1`） |
+| `dshmarket` | `1.86.1`，`dsh-settings` 上限 `^0.2.2-rc.1` | 升到 `1.88.1`（peer 增加 `^0.3.0-alpha.1`） |
+| `dsh-ths-holdings` | peer `@deepseek-ai/dsh-credentials: ^0.2.0-rc.1` | 改成本仓库的 `^0.2.0-rc.1 \|\| ^0.3.0-alpha.1`，0.2 与 0.3 都能加载 |
+
+`@deepseek-ai/dsh-feishu` 依赖的 `@larksuite/cli` 会换版本并需要跑 postinstall：profile 的 `pnpm-workspace.yaml` 里 `allowBuilds` 放行 `"@larksuite/cli": true` 后 `pnpm install` 才不报 `ERR_PNPM_IGNORED_BUILDS`。升级 registry 插件的命令（在 profile 目录里跑，会改它的 `package.json` 与锁文件）：
+
+```powershell
+cd $env:DSH_HOME\profiles\desktop
+pnpm add "@deepseek-ai/dsh-feishu@0.3.0-rc.1" "ds-harness-remote@0.6.11" "dshmarket@1.88.1"
+pnpm install
+```
+
+每次跨大版本升级后的自查顺序：
+
+1. 读上游 `docs/upgrade-guide/<版本>/` 下新增的条目，`Change` 段末尾的 “Affected” 说明哪些插件面会变。
+2. 对 profile 里每个非工作区插件跑一遍兼容性判定；工作区 link 的包（`@deepseek-ai/dsh-cua-bundle` 等）跟仓库同版本，天然匹配。
+3. 重启后看宿主日志里有没有 `dsh: disabling profile plugin <id>: <reason>` 或 `dsh: skipping profile bundle "<name>": <reason>`，那才是真实的拒绝原因；插件页里“关掉的”和“被拒的”长得一样。
+
+0.3.0 这轮还改了几处插件作者会碰到的 API（详见各 upgrade-guide 条目）：`@deepseek-ai/dsh-environment*` 全部改名 `exec-host*`（服务 `ctx.execHosts`、`ToolDefinition.host`）、`ctx.sessionActivities` 改名 `ctx.sessionPanelActivities`、`ctx.sessionProjections` 的 checkpoint 方法删除、`ctx.agentLoop.createAgent` 等移入 `ctx.agents`。本副本的树外插件没有用到这些（它们只 import `@deepseek-ai/schemastery` 与 `@deepseek-ai/dsh-credentials`），所以只处理了上面的版本声明。
 
 ## 合并上游时的固定冲突
 

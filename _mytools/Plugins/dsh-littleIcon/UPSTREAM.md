@@ -139,6 +139,16 @@ dotnet publish native\entry\CuaWindows.csproj -c Release -r win-x64 --self-conta
 
 publish 前先 `Get-Process dsh-cua-windows | Stop-Process -Force`，否则旧 helper 锁着 `dsh-cua-windows.dll`，MSB3026 重试十次后失败。
 
+**2026-12-14，0.3.0 合并后必须清空 `native\bin\win-x64` 再 publish**：上游 PR #9525 `refactor(cua-windows): shrink native helper with .NET Framework` 把 helper 从 .NET 10 自包含改成 .NET Framework 4.8，产物从 300+ 个文件缩到约 40 个。但 `dotnet publish --output` **不会删掉旧目录里的 .NET 10 运行时与旧 `dsh-cua-windows.dll`**，新的 net48 主程序集是那个 797KB 的 exe；旧 dll 与旧 `.deps.json`/`.runtimeconfig.json` 留在同目录会让 helper 启动即以 `System.IO.FileLoadException` 退出（事件日志 Application 源 `.NET Runtime`），CUA 侧只表现为 `NATIVE_IO: Writing a helper request failed`。处理办法：
+
+```powershell
+Get-Process dsh-cua-windows -ErrorAction SilentlyContinue | Stop-Process -Force
+Move-Item packages\experimental\cua-windows\native\bin\win-x64 D:\AI\Tmp\cua-bin-backup   # 先挪走，别直接删
+dotnet publish packages\experimental\cua-windows\native\entry\CuaWindows.csproj --configuration Release --runtime win-x64 --self-contained true --output packages\experimental\cua-windows\native\bin\win-x64 -p:EnableWindowsTargeting=true
+```
+
+publish 完 `native\bin\win-x64` 应该只有约 40 个文件、没有 `coreclr.dll` / `hostfxr.dll` / `dsh-cua-windows.dll`。直接手跑 `dsh-cua-windows.exe --shared-server --runtime-key probe --connect-timeout-ms 500` 报 `NATIVE_STARTUP: The helper executable changed before startup` 是**正常**的——`--runtime-key` 是 exe 内容的哈希，只有 DSH 自己算得出来；真正的验收是 CUA 的 `getCapabilities` 能返回。
+
 另有一处**不是上游问题**、但同样决定 helper 能否工作：从工作区构建出来的 exe 会继承仓库根的 Low 完整性标签（DSH 的 Windows 沙箱打的），进程也就以 Low 运行，UIPI 让它读不了任何正常窗口。`_mytools\build\fix-cua-integrity.ps1` 给 `native\bin` 设显式 High 标签，`start-desktop.bat` 与 `start-dsh.bat` 每次启动都跑一遍（幂等）。换机器或重新 clone 后第一次构建 helper 之前，这个脚本要先跑过。
 
 ## DSH 大版本升级时的插件兼容处理（2026-12-14，0.2.3-alpha.4 → 0.3.0-rc.1）

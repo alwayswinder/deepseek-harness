@@ -88,6 +88,14 @@ const ACTIVITY_PATH = '/api/little-icon/activity'
 const COMMANDS_PATH = '/api/little-icon/commands'
 
 /**
+ * Same-origin POST route the page asks for the pet's menu at the pointer. The
+ * menu belongs to the pet process, which cannot see the page, so the Host
+ * relays the request the same way it relays the menu's commands back: it owns
+ * the file both sides agree on, and the pet shows the menu it already has.
+ */
+const MENU_PATH = '/api/little-icon/menu'
+
+/**
  * Same-origin route the page reads the workspace's Git state from. The Git page
  * lives in the page, which cannot spawn a process, so the Host runs the commands
  * and answers with JSON.
@@ -347,6 +355,12 @@ export const Config = z.object({
    * the pet; this is for the window that is not, so it fires once per question.
    */
   alertNotice: z.boolean().default(true).volatile(),
+  /**
+   * Whether a right-click on a blank spot of the DSH page opens the pet's menu
+   * at the pointer. The page reads it; a menu of DSH's own, an editable field,
+   * and a selection keep what they already do.
+   */
+  pageMenu: z.boolean().default(true).volatile(),
   /** Milliseconds an upstream check or pull may spend contacting its remote. */
   gitPullTimeoutMs: z.number().step(1000).min(1000).max(300000).default(GIT_PULL_TIMEOUT_MS).volatile(),
   /**
@@ -1719,6 +1733,13 @@ export function apply(ctx, config) {
   /** Written by the pet when a menu entry is chosen; read here and relayed to the page. */
   const commandFile = join(dataDir, 'command.json')
   /**
+   * Written here when the page asks for the pet's menu at the pointer. The pet
+   * shows the menu it shows for a right-click on itself; the stamp is what makes
+   * a second request in the same millisecond a second menu.
+   */
+  const menuFile = join(dataDir, 'menu.json')
+  let lastMenuAt = 0
+  /**
    * Written here to ask the pet to quit rather than killing it: the pet answers by
    * storing its position and closing its own window, so a teardown never races the
    * position file it is still writing.
@@ -2712,6 +2733,35 @@ export function apply(ctx, config) {
     }), `little-icon: GET ${COMMANDS_PATH}`)
   })
 
+  // The pet's menu is drawn by the pet and the page cannot see it, so a
+  // right-click on a blank spot of the page is relayed here: this half stamps
+  // the request and the pet shows its own menu at the pointer.
+  ctx.inject(['webServer'], (webCtx) => {
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: MENU_PATH,
+      handler: (req, res) => {
+        if (req.method !== 'POST') {
+          res.writeHead(405)
+          res.end()
+          return
+        }
+        const at = stampAfter({ at: lastMenuAt })
+        try {
+          writeFileSync(menuFile, `${JSON.stringify({ at })}\n`, 'utf8')
+        } catch (error) {
+          ctx.logger.warn('little-icon: could not write %s: %s', menuFile, String(error))
+          res.writeHead(500)
+          res.end()
+          return
+        }
+        lastMenuAt = at
+        res.writeHead(204)
+        res.end()
+      },
+    }), `little-icon: POST ${MENU_PATH}`)
+  })
+
   // The Git pages are drawn from these routes: the page has no filesystem and no
   // process of its own, so the Host is the only half that can ask Git anything.
   // The directory arrives with the listing request because the page is what knows
@@ -3383,6 +3433,7 @@ export const internals = {
   STATES,
   ACTIVITY_PATH,
   COMMANDS_PATH,
+  MENU_PATH,
   GIT_PATH,
   GIT_DIFF_PATH,
   GIT_COMMIT_PATH,

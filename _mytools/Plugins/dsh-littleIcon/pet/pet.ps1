@@ -12,7 +12,10 @@
     tucks the DSH window away or brings it back. The state file also carries a
     tuck request, which the host raises once the user leaves DSH untouched for the
     configured stretch, and which hides the window exactly like a click does. A
-    right-click on the pet opens the menu; an entry the page
+    right-click on the pet opens the menu, and so does a right-click on a blank
+    spot of the DSH page: the page cannot draw this window's menu, so the host
+    relays the request in menu.json beside the state file and this process shows
+    the same menu at the pointer. An entry the page
     carries out (the chat site, or the plugin's own Git page) brings DSH back on
     screen first and is written to command.json beside the state file for the host
     to relay, and the rest act on this process at once - a screenshot among them:
@@ -627,6 +630,12 @@ $SCRIPT:MusicPlayerFile = Join-Path ([System.IO.Path]::GetDirectoryName($SCRIPT:
 # or DSH is shutting down. Answering it lets the pet store its position and close
 # its window in order; a pet that does not answer is killed as the fallback.
 $SCRIPT:QuitFile = Join-Path ([System.IO.Path]::GetDirectoryName($SCRIPT:StateFile)) 'quit'
+# The host's relay of a right-click on a blank spot of the DSH page. The page
+# cannot draw this process's menu and this process cannot see the page, so the
+# request travels through the host; the stamp tells a new request from the last
+# one this process already answered.
+$SCRIPT:MenuFile = Join-Path ([System.IO.Path]::GetDirectoryName($SCRIPT:StateFile)) 'menu.json'
+$SCRIPT:MenuAt = 0
 # Where a capture lands when the settings do not say otherwise. Beside the state
 # file, in this machine's own harness home: the shots are not part of the
 # repository, and the pet is the half holding the screen, so nothing else has to
@@ -7175,6 +7184,134 @@ function Invoke-RecordClick {
 }
 
 # ---- menu -------------------------------------------------------------------
+# The page's right-click must not wait for the next tick, so the request file is
+# watched. The event arrives on a background thread, where a PowerShell script
+# block cannot run at all, so the watcher and the hop to the window's dispatcher
+# are compiled code: its handler only hands an Action to the dispatcher, and that
+# Action is this script's own code, running on the thread that shows the menu.
+if (-not ('DshPet.MenuRequest' -as [type])) {
+    Add-Type -ReferencedAssemblies 'WindowsBase' -TypeDefinition @'
+using System;
+using System.IO;
+using System.Windows.Threading;
+
+namespace DshPet {
+    public static class MenuRequest {
+        private static FileSystemWatcher watcher;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int key);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+        public struct RECT {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        public static void Start(string directory, string filter, Dispatcher dispatcher, Action onRequest) {
+            Stop();
+            watcher = new FileSystemWatcher(directory, filter);
+            watcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size;
+            FileSystemEventHandler handler = delegate(object sender, FileSystemEventArgs args) {
+                try {
+                    dispatcher.Invoke(onRequest);
+                } catch (Exception) {
+                    // An event that cannot reach the window's thread is answered
+                    // by the next tick instead, which reads the same file.
+                }
+            };
+            watcher.Changed += handler;
+            watcher.Created += handler;
+            watcher.EnableRaisingEvents = true;
+        }
+
+        public static void Stop() {
+            if (watcher == null) { return; }
+            watcher.EnableRaisingEvents = false;
+            watcher.Dispose();
+            watcher = null;
+        }
+    }
+}
+'@
+}
+
+function Show-PetMenu {
+    try {
+        if ($null -ne $SCRIPT:PetMenu) {
+            # A second request while the menu is still open - a right-click on the
+            # page while one is up - replaces it: asking the same menu to show
+            # twice leaves it open and stops this process's own timer.
+            if ($SCRIPT:PetMenu.Visible) { $SCRIPT:PetMenu.Close() }
+            [void]$SCRIPT:PetMenu.Show([System.Windows.Forms.Cursor]::Position)
+            # A press the menu is about to be watched for must not be one that was
+            # already made: reading the button once here consumes it.
+            [void][DshPet.MenuRequest]::GetAsyncKeyState(1)
+            $SCRIPT:MenuWatchTimer.Start()
+        }
+    } catch {
+        Write-Log "menu failed: $($_.Exception.Message)"
+    }
+}
+
+function Test-PointInPetMenu([System.Drawing.Point]$Point) {
+    # The menu and every submenu that is open right now. A click inside any of
+    # them is the menu's own, and closing it here would take the click away from
+    # the row it landed on.
+    $surfaces = New-Object System.Collections.ArrayList
+    [void]$surfaces.Add($SCRIPT:PetMenu)
+    foreach ($item in $SCRIPT:PetMenu.Items) {
+        if ($item -is [System.Windows.Forms.ToolStripMenuItem] -and $item.DropDown.Visible) {
+            [void]$surfaces.Add($item.DropDown)
+        }
+    }
+    foreach ($surface in $surfaces) {
+        if (-not $surface.Visible) { continue }
+        $rect = New-Object DshPet.MenuRequest+RECT
+        if (-not [DshPet.MenuRequest]::GetWindowRect($surface.Handle, [ref]$rect)) { continue }
+        if ($Point.X -ge $rect.Left -and $Point.X -lt $rect.Right -and
+            $Point.Y -ge $rect.Top -and $Point.Y -lt $rect.Bottom) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Update-MenuDismiss {
+    # The menu is shown by a process that is not the window in front, and it does
+    # not take the mouse, so a click that lands outside it never reaches this
+    # process: nothing in a WinForms menu dismisses it from outside while WPF
+    # owns the message loop. Reading the button itself is what answers a left
+    # click on a blank spot, and the pointer says whether it was the menu's own.
+    $menu = $SCRIPT:PetMenu
+    if ($null -eq $menu -or -not $menu.Visible) {
+        $SCRIPT:MenuWatchTimer.Stop()
+        return
+    }
+    $state = [DshPet.MenuRequest]::GetAsyncKeyState(1)
+    # The high bit is "held right now"; the low bit is "pressed since the last
+    # read", which is what keeps a quick click between two samples from being lost.
+    if (($state -band 0x8000) -eq 0 -and ($state -band 0x0001) -eq 0) { return }
+    if (Test-PointInPetMenu ([System.Windows.Forms.Cursor]::Position)) { return }
+    try { $menu.Close() } catch { Write-Log "closing the menu failed: $($_.Exception.Message)" }
+}
+
+function Invoke-PageMenuRequest {
+    # A request that is unreadable, or older than the last one answered, is not a
+    # click anybody made: another process writes this file, so a read can land
+    # while it is half-written, and a missed event leaves the last request behind.
+    $requested = Read-Json $SCRIPT:MenuFile
+    if ($null -eq $requested -or $null -eq $requested.at) { return }
+    $at = [int64]$requested.at
+    if ($at -le $SCRIPT:MenuAt) { return }
+    $SCRIPT:MenuAt = $at
+    Show-PetMenu
+}
+
 function Exit-Pet {
     if ($SCRIPT:Exiting) { return }
     $SCRIPT:Exiting = $true
@@ -7194,6 +7331,8 @@ function Exit-Pet {
         if ($null -ne $SCRIPT:PetMenu) { $SCRIPT:PetMenu.Dispose() }
         $SCRIPT:PetMenu = $null
     } catch { }
+    try { [DshPet.MenuRequest]::Stop() } catch { }
+    try { $SCRIPT:MenuWatchTimer.Stop() } catch { }
     # The panel is a window of this process: closing it here means a shutdown
     # never leaves one on the desktop of an application that is gone.
     Close-QuickAccess
@@ -7504,12 +7643,9 @@ $window.Add_MouseLeftButtonDown({
     }
 })
 $window.Add_MouseRightButtonUp({
-    try {
-        # The menu the pet offers: a right-click is the only way in.
-        if ($null -ne $SCRIPT:PetMenu) { [void]$SCRIPT:PetMenu.Show([System.Windows.Forms.Cursor]::Position) }
-    } catch {
-        Write-Log "menu failed: $($_.Exception.Message)"
-    }
+    # The menu the pet offers; a right-click on a blank spot of the DSH page
+    # reaches the same place through Invoke-PageMenuRequest.
+    Show-PetMenu
 })
 $window.Add_MouseLeftButtonUp({
     try {
@@ -7562,6 +7698,10 @@ $timer.Add_Tick({
                 Apply-State (Read-Json $SCRIPT:StateFile)
             }
         } catch { }
+
+        # The page's right-click, relayed by the host. The watcher below opens the
+        # menu at once; this answers a request that watcher did not see.
+        Invoke-PageMenuRequest
 
         # Music: the library the host publishes moves on its own clock - a download
         # that finished, a volume the settings card changed, a command from that card
@@ -7628,6 +7768,34 @@ $timer.Add_Tick({
 })
 
 try { $SCRIPT:PetMenu = New-PetMenu } catch { Write-Log "pet menu unavailable: $($_.Exception.Message)" }
+
+# A request an earlier pet process never answered stays in menu.json, and a
+# restart is not a click: seeding the stamp with what is already there keeps the
+# first tick from showing a menu nobody asked for.
+try {
+    $leftover = Read-Json $SCRIPT:MenuFile
+    if ($null -ne $leftover -and $null -ne $leftover.at) { $SCRIPT:MenuAt = [int64]$leftover.at }
+} catch { }
+
+# While the menu is up, this timer reads the left button to dismiss it on a click
+# outside (see Update-MenuDismiss). It runs only while the menu is open: it starts
+# where the menu is shown and stops itself on the first sample that finds the menu
+# gone. Twenty milliseconds is short enough that a quick click is not missed.
+$SCRIPT:MenuWatchTimer = New-Object System.Windows.Threading.DispatcherTimer
+$SCRIPT:MenuWatchTimer.Interval = [TimeSpan]::FromMilliseconds(20)
+$SCRIPT:MenuWatchTimer.Add_Tick({
+    try { Update-MenuDismiss } catch {
+        Write-Log "watching for a click outside the menu failed: $($_.Exception.Message)"
+    }
+})
+
+# The watcher above the menu functions answers the page's right-click at once. A
+# watcher that cannot start leaves the tick above as the only answer.
+try {
+    [DshPet.MenuRequest]::Start([System.IO.Path]::GetDirectoryName($SCRIPT:StateFile), 'menu.json', $window.Dispatcher, [System.Action]{ Invoke-PageMenuRequest })
+} catch {
+    Write-Log "watching the menu request file failed: $($_.Exception.Message)"
+}
 
 if ($MenuProbe -ne '') {
     # The menu the person actually right-clicks, laid out and drawn while the window

@@ -200,7 +200,7 @@ if (prev?.chg) {
   }
 }
 
-// 分批买入提醒：跌破档位只提示一次，回到档位上方后重置
+// 分批买入提醒：距触发价 1% 以内提示一次，离开区间后重置
 function buyTiers(row, plan) {
   if (plan.tiers) return plan.tiers
   if (!plan.stepPct || !Number.isFinite(row.cost) || row.cost <= 0) return []
@@ -219,9 +219,11 @@ for (const [code, plan] of Object.entries(BUY_PLAN)) {
   if (!row) continue
   for (const tier of buyTiers(row, plan)) {
     const key = `${code}:${tier.price}`
-    if (row.price <= tier.price) {
+    const gapPct = (row.price / tier.price - 1) * 100
+    if (gapPct <= 1) {
       if (!buyTriggered.has(key)) {
-        lines.push(`买入 ${row.name} ${row.price} ≤${tier.price} 可补${tier.amount / 10000}万`)
+        const gapText = gapPct <= 0 ? '已到' : `差${gapPct.toFixed(1)}%`
+        lines.push(`买入 ${row.name} ${row.price} ${tier.price} ${gapText} 可补${tier.amount / 10000}万`)
         buyTriggered.add(key)
         buyStateChanged = true
       }

@@ -24,7 +24,6 @@ const EXTRA = []
 /** 分批买入计划。tiers 为固定档位；stepPct 表示按持仓成本每跌 N% 自动生成一档。 */
 const BUY_PLAN = {
   '159915': { tiers: [{ price: 2.304, amount: 10000 }, { price: 2.236, amount: 10000 }] },
-  '513530': { stepPct: 2.5, amount: 10000, count: 8 },
 }
 /** 大盘指数：secid → 简称。 */
 const INDEXES = [

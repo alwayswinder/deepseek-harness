@@ -338,16 +338,56 @@ window.__ModuleLoader__.load({
       return value
     }
 
-    const STRIP_STYLE = {
-      boxSizing: 'border-box',
-      width: 'calc(var(--dsh-composer-card-max-width, 768px) - var(--dsh-composer-dock-inset, 8px) - var(--dsh-composer-dock-inset, 8px))',
-      minWidth: 'min(100%, 280px)',
-      maxWidth: '100%',
-      margin: '0 auto',
-      padding: '2px var(--dsh-composer-dock-inset, 8px) 0',
-      fontSize: '11px', color: 'var(--dsw-alias-label-secondary)',
-      display: 'flex', gap: '16px', flexWrap: 'wrap', lineHeight: '16px',
-    }
+    // The summary joins the composer's bottom dock row, underneath the input
+    // card beside the stock statistics pills. The dock is owned by
+    // ui-conversation and centers its entries, so the strip carries an empty
+    // counterweight: both grow equally around the centered pills, placing the
+    // reading on the card's start edge without moving them. The rules ride an
+    // injected stylesheet anchored on stable data attributes rather than on
+    // hashed CSS-module classes. A narrow dock gives the strip its own line
+    // above the centered pills; its wrap grows the dock instead of overlapping.
+    const DOCK_STYLE_ID = 'dsh-deepseek-usage-dock-style'
+    const DOCK_CSS = [
+      '[data-composer-dock]:has([data-dsh-usage-strip]) {',
+      '  box-sizing: border-box;',
+      '  width: 100%;',
+      '  max-width: var(--dsh-composer-card-max-width, 912px);',
+      '  flex-wrap: wrap;',
+      '  container-type: inline-size;',
+      '  container-name: dsh-usage-dock;',
+      '}',
+      '[data-composer-dock] [data-dsh-usage-strip] {',
+      '  flex: 1 1 0;',
+      '  order: -1;',
+      '  box-sizing: border-box;',
+      '  min-width: 0;',
+      '  display: flex;',
+      '  flex-wrap: wrap;',
+      '  align-items: center;',
+      '  gap: 2px 16px;',
+      '  padding: 0 var(--dsh-composer-dock-inset, 8px);',
+      '  color: var(--dsw-alias-label-secondary);',
+      '  font-size: 11px;',
+      '  line-height: 16px;',
+      '}',
+      '[data-composer-dock] [data-dsh-usage-spacer] {',
+      '  flex: 1 1 0;',
+      '  box-sizing: border-box;',
+      '  min-width: 0;',
+      '  padding: 0 var(--dsh-composer-dock-inset, 8px);',
+      '  order: 1000;',
+      '  pointer-events: none;',
+      '}',
+      '@container dsh-usage-dock (max-width: 820px) {',
+      '  [data-composer-dock] [data-dsh-usage-strip] {',
+      '    flex: 0 0 100%;',
+      '    padding-top: 2px;',
+      '  }',
+      '  [data-composer-dock] [data-dsh-usage-spacer] {',
+      '    display: none;',
+      '  }',
+      '}',
+    ].join('\n')
 
     function UsageStrip(props) {
       const state = props.useUsageCard((s) => s)
@@ -411,7 +451,9 @@ window.__ModuleLoader__.load({
       }
       for (let i = 0; i < parts.length; i++) cells.push(h('span', { key: 'usage-' + i }, parts[i]))
       if (cells.length === 0) return null
-      return h('div', { style: STRIP_STYLE }, ...cells)
+      return h(React.Fragment, null,
+        h('div', { 'data-dsh-usage-strip': '' }, ...cells),
+        h('div', { 'data-dsh-usage-spacer': '', 'aria-hidden': true }))
     }
 
     // ---- plugin -----------------------------------------------------------
@@ -421,14 +463,21 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'configForms'],
       apply(ctx) {
         const controller = createController(ctx)
+        ctx.effect(() => {
+          const style = document.createElement('style')
+          style.id = DOCK_STYLE_ID
+          style.textContent = DOCK_CSS
+          document.head.appendChild(style)
+          return () => { style.remove() }
+        }, 'deepseek-usage: composer dock layout')
         ctx.slots.inject('settings.plugin.item', () => ctx.slots.register({
           name: 'settings.plugin.item',
           key: NS,
           inject: () => controller.inject(),
         }, UsageCard))
-        ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
-          name: 'conversation.input.dock',
-          id: 'usage',
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock',
+          id: 'deepseek-usage',
           order: 100,
           inject: () => controller.inject(),
         }, UsageStrip))

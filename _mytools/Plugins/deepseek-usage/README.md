@@ -25,6 +25,11 @@ current conversation is driving. Each account lists the route ids it owns in
 instead of adding a second set. A route no account claims is not metered at all,
 and a host that has not seen a request yet has no route and lists every account.
 
+The strip lives on the composer's bottom dock row beneath the input card. It
+starts at the card's left edge beside the centered statistics while the
+composer is wide enough, and takes its own line above them when it is narrower.
+A blank new-session hero has no strip.
+
 With the stock holdings plugin (`dsh-ths-holdings`) loaded, the same strip opens
 with one unlabelled today's-P&L amount taken from its `/api/stock-pnl`. Outside
 the A-share sessions (09:30–11:35 and 13:00–15:05 on trading days) the host
@@ -44,7 +49,9 @@ figure from before the close; the wait between checks comes from the host's
   registered via `window.__ModuleLoader__.load`. The card reads the
   `deepseek-usage` form through `ctx.configForms` and renders its `metrics`
   field; the standard configuration mirror delivers Host publishes with no
-  custom RPC.
+  custom RPC. The composer strip registers in `conversation.composer.dock` and
+  injects a small stylesheet that positions it from the dock's stable data
+  attributes.
 
 No harness package is modified. The plugin lives outside the package tree, so
 upstream updates and builds are unaffected. To remove it:

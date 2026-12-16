@@ -154,6 +154,18 @@ if (indexes.length) {
   lines.push('大盘 ' + indexes.map((i) => `${i.label} ${sign(i.chgPct)}%`).join(' '))
 }
 
+// 分批计划的每个固定档位；也允许按持仓成本每跌 stepPct 自动生成。
+function buyTiers(row, plan) {
+  if (plan.tiers) return plan.tiers
+  if (!plan.stepPct || !Number.isFinite(row.cost) || row.cost <= 0) return []
+  const out = []
+  for (let i = 1; i <= (plan.count ?? 6); i++) {
+    const price = Number((row.cost * (1 - (plan.stepPct * i) / 100)).toFixed(3))
+    out.push({ price, amount: plan.amount })
+  }
+  return out
+}
+
 const watch = rows
   .filter((r) => SPECIAL.has(r.code))
   .map((r) => {
@@ -170,6 +182,19 @@ for (const w of watch) {
   const pnl = r.cost > 0 ? ` 浮盈 ${((r.price / r.cost - 1) * 100).toFixed(1)}%` : ''
   const gapText = w.gapPct <= 0 ? '已到' : `差${w.gapPct.toFixed(1)}%`
   lines.push(`关注 ${r.name} ${r.price} ${sign(r.chgPct)}%${pnl} 卖${w.target} ${gapText}`)
+}
+
+// 买点也进“关注”：距任一触发价 1% 以内的档位每轮都显示，不做一次性隐藏。
+for (const [code, plan] of Object.entries(BUY_PLAN)) {
+  const row = rows.find((r) => r.code === code)
+  if (!row) continue
+  for (const tier of buyTiers(row, plan)) {
+    const gapPct = (row.price / tier.price - 1) * 100
+    if (gapPct > 1) continue
+    const pnl = row.cost > 0 ? ` 浮盈 ${((row.price / row.cost - 1) * 100).toFixed(1)}%` : ''
+    const gapText = gapPct <= 0 ? '已到' : `差${gapPct.toFixed(1)}%`
+    lines.push(`关注 ${row.name} ${row.price} ${sign(row.chgPct)}%${pnl} 买${tier.price} ${gapText} 可补${tier.amount / 10000}万`)
+  }
 }
 
 // 与上次输出比对，没变化就不重复推
@@ -199,41 +224,8 @@ if (prev?.chg) {
   }
 }
 
-// 分批买入提醒：距触发价 1% 以内提示一次，离开区间后重置
-function buyTiers(row, plan) {
-  if (plan.tiers) return plan.tiers
-  if (!plan.stepPct || !Number.isFinite(row.cost) || row.cost <= 0) return []
-  const out = []
-  for (let i = 1; i <= (plan.count ?? 6); i++) {
-    const price = Number((row.cost * (1 - (plan.stepPct * i) / 100)).toFixed(3))
-    out.push({ price, amount: plan.amount })
-  }
-  return out
-}
-
-const buyTriggered = new Set(Array.isArray(prev?.buyTriggered) ? prev.buyTriggered : [])
-let buyStateChanged = false
-for (const [code, plan] of Object.entries(BUY_PLAN)) {
-  const row = rows.find((r) => r.code === code)
-  if (!row) continue
-  for (const tier of buyTiers(row, plan)) {
-    const key = `${code}:${tier.price}`
-    const gapPct = (row.price / tier.price - 1) * 100
-    if (gapPct <= 1) {
-      if (!buyTriggered.has(key)) {
-        const gapText = gapPct <= 0 ? '已到' : `差${gapPct.toFixed(1)}%`
-        lines.push(`买入 ${row.name} ${row.price} ${tier.price} ${gapText} 可补${tier.amount / 10000}万`)
-        buyTriggered.add(key)
-        buyStateChanged = true
-      }
-    } else if (buyTriggered.delete(key)) {
-      buyStateChanged = true
-    }
-  }
-}
-
 const body = lines.join('\n')
-if (!FORCE && !buyStateChanged && prev?.body === body) process.exit(0)
+if (!FORCE && prev?.body === body) process.exit(0)
 
 const clock = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 console.log(`${clock}\n${body}`)
@@ -243,7 +235,6 @@ writeFileSync(
     body,
     at: new Date().toISOString(),
     chg: Object.fromEntries(rows.map((r) => [r.code, r.chgPct])),
-    buyTriggered: [...buyTriggered],
   }),
   'utf8',
 )

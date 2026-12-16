@@ -25,6 +25,20 @@ const BUY_PLAN = parseObj(/^const BUY_PLAN = (\{[\s\S]*?\n\})/m) ?? {}
 const decimals = (code) => (/^(5|15|16|50|51|56|58)/.test(code) ? 3 : 2)
 const secid = (code) => (/^(6|5|9)/.test(code) ? `1.${code}` : `0.${code}`)
 
+/** 行情接口开盘前可能把现价报到 0；此时退回昨收，避免把 0 当分母。 */
+function quotePrice(d, code) {
+  const unit = 10 ** decimals(code)
+  for (const [field, source] of [['f2', 'live'], ['f18', 'prevClose']]) {
+    const raw = Number(d?.[field])
+    if (Number.isFinite(raw) && raw > 0) return { price: raw / unit, source }
+  }
+  return null
+}
+
+function priceLabel(quote) {
+  return quote.source === 'prevClose' ? `参考昨收${quote.price}` : `现${quote.price}`
+}
+
 const codes = [...new Set([...Object.keys(SELL_TARGETS), ...Object.keys(BUY_PLAN)])]
 if (!codes.length) {
   console.error('没有配置买卖挂单')
@@ -56,34 +70,38 @@ lines.push('')
 const sells = []
 for (const [code, target] of Object.entries(SELL_TARGETS)) {
   const d = byCode.get(code)
-  if (!d || !Number.isFinite(Number(d.f2))) continue
-  const price = Number(d.f2) / 10 ** decimals(code)
-  const gap = (target / price - 1) * 100
-  sells.push({ name: d.f14, price, target, gap })
+  const quote = quotePrice(d, code)
+  if (!d || !quote) continue
+  const gap = (target / quote.price - 1) * 100
+  sells.push({ name: d.f14, quote, target, gap })
 }
 sells.sort((a, b) => a.gap - b.gap)
 lines.push('卖点：')
-for (const s of sells) {
-  const gapText = s.gap <= 0 ? '已到' : `差${s.gap.toFixed(1)}%`
-  lines.push(`${s.name} ${s.target} 现${s.price} ${gapText}`)
-}
+if (sells.length) {
+  for (const s of sells) {
+    const gapText = s.gap <= 0 ? '已到' : `差${s.gap.toFixed(1)}%`
+    lines.push(`${s.name} ${s.target} ${priceLabel(s.quote)} ${gapText}`)
+  }
+} else lines.push('暂无有效行情')
 lines.push('')
 
 const buys = []
 for (const [code, plan] of Object.entries(BUY_PLAN)) {
   const d = byCode.get(code)
-  if (!d || !Number.isFinite(Number(d.f2))) continue
-  const price = Number(d.f2) / 10 ** decimals(code)
+  const quote = quotePrice(d, code)
+  if (!d || !quote) continue
   for (const tier of plan.tiers ?? []) {
-    const gap = (price / tier.price - 1) * 100
-    buys.push({ name: d.f14, price, tier: tier.price, gap, amount: tier.amount })
+    const gap = (quote.price / tier.price - 1) * 100
+    buys.push({ name: d.f14, quote, tier: tier.price, gap, amount: tier.amount })
   }
 }
 buys.sort((a, b) => a.gap - b.gap)
 lines.push('买点：')
-for (const b of buys) {
-  const gapText = b.gap <= 0 ? '已到' : `差${b.gap.toFixed(1)}%`
-  lines.push(`${b.name} ${b.tier} 现${b.price} ${gapText} 补${b.amount / 10000}万`)
-}
+if (buys.length) {
+  for (const b of buys) {
+    const gapText = b.gap <= 0 ? '已到' : `差${b.gap.toFixed(1)}%`
+    lines.push(`${b.name} ${b.tier} ${priceLabel(b.quote)} ${gapText} 补${b.amount / 10000}万`)
+  }
+} else lines.push('暂无有效行情')
 
 console.log(lines.join('\n'))

@@ -81,15 +81,15 @@ const byCode = new Map((data?.diff ?? []).map((d) => [String(d.f12), d]))
 const rows = []
 for (const p of positions) {
   const d = byCode.get(p.code)
-  if (!d || !Number.isFinite(d.f2)) continue
-  const price = d.f2 / 10 ** decimals(p.code)
+  if (!d || !Number.isFinite(Number(d.f2)) || Number(d.f2) <= 0) continue
+  const price = Number(d.f2) / 10 ** decimals(p.code)
   const unit = 10 ** decimals(p.code)
   rows.push({
     code: p.code,
     name: p.name ?? p.code,
     price,
     chgPct: Number(d.f3) / 100,
-    prevClose: Number.isFinite(d.f18) ? d.f18 / unit : price,
+    prevClose: Number.isFinite(Number(d.f18)) && Number(d.f18) > 0 ? Number(d.f18) / unit : price,
     cost: Number(p.cost) || 0,
     qty: p.qty,
   })
@@ -104,11 +104,11 @@ const indexes = INDEXES.map(([id, label]) => {
 const extras = []
 for (const e of EXTRA) {
   const d = byCode.get(e.code)
-  if (!d || !Number.isFinite(d.f2)) continue
+  if (!d || !Number.isFinite(Number(d.f2)) || Number(d.f2) <= 0) continue
   extras.push({
     code: e.code,
     name: e.name,
-    price: d.f2 / 10 ** e.decimals,
+    price: Number(d.f2) / 10 ** e.decimals,
     chgPct: Number(d.f3) / 100,
     cost: 0,
     qty: 0,

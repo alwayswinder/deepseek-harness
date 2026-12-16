@@ -49,17 +49,42 @@ if ($DryRun) {
 
 if ($running.Count -gt 0) {
     Write-Host ("[build] Stopping {0} Electron process(es) of this checkout..." -f $running.Count)
-    # SilentlyContinue, then verify: the renderers exit with their main process,
-    # so a pid that has already gone is success, while one that refuses to die is
-    # a fact the check below reports instead of hiding.
-    $running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    for ($attempt = 0; $attempt -lt 40; $attempt += 1) {
-        Start-Sleep -Milliseconds 250
-        if (@(Get-ApplicationProcesses).Count -eq 0) { break }
-    }
     $remaining = @(Get-ApplicationProcesses)
+    # A transient stop failure (a process already exiting, or a handle released a
+    # moment late) used to fail the whole build after one 10 second wait. Retry
+    # the force stop and wait in three short rounds, and keep the diagnostic when
+    # a process still survives: which PID and command line refused to go.
+    for ($round = 1; $round -le 3; $round += 1) {
+        $current = @(Get-ApplicationProcesses)
+        foreach ($process in $current) {
+            try {
+                Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop
+            } catch {
+                $alive = Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue
+                if ($null -ne $alive) {
+                    Write-Host ("[build] Could not stop pid {0}: {1}" -f $process.ProcessId, $_.Exception.Message)
+                }
+            }
+        }
+        # The renderers exit with their main process, so a pid that has already
+        # gone is success; one that survives is reported after the rounds end.
+        for ($attempt = 0; $attempt -lt 20; $attempt += 1) {
+            Start-Sleep -Milliseconds 250
+            if (@(Get-ApplicationProcesses).Count -eq 0) { break }
+        }
+        $remaining = @(Get-ApplicationProcesses)
+        if ($remaining.Count -eq 0) { break }
+        if ($round -lt 3) {
+            Write-Host ("[build] {0} Electron process(es) still running after stop attempt {1}/3; retrying..." -f $remaining.Count, $round)
+        }
+    }
     if ($remaining.Count -gt 0) {
-        Write-Host ("[build] {0} Electron process(es) of this checkout are still running." -f $remaining.Count)
+        Write-Host ("[build] {0} Electron process(es) of this checkout are still running after 3 stop attempts." -f $remaining.Count)
+        foreach ($process in $remaining) {
+            $commandLine = if ($null -eq $process.CommandLine) { '<no command line>' } else { $process.CommandLine }
+            if ($commandLine.Length -gt 500) { $commandLine = $commandLine.Substring(0, 500) + '...' }
+            Write-Host ("[build]   pid {0}: {1}" -f $process.ProcessId, $commandLine)
+        }
         exit 1
     }
 }

@@ -19,8 +19,8 @@
 | `apps/desktop/src/preload-app.ts` | `createProductApi()` 里加 `window: { setFullscreen: (...) => ipcRenderer.invoke(DESKTOP_IPC.windowSetFullscreen, fullscreen) }` |
 | `apps/desktop/tests/preload-app.spec.ts` | 新增 1 条断言：`dshDesktop.window.setFullscreen(true)` 恰好以 `windowSetFullscreen, true` 调一次 IPC，并回传主进程的答案 |
 | `apps/desktop/README.md`、`apps/desktop/README.zh.md` | preload 暴露面那一段补一句 `dshDesktop.window.setFullscreen(boolean)` 的用途；改完用 `pnpm exec tsx scripts/verify-translation-pairing.ts --write apps/desktop/README.md` 重新记录摘要 |
-| ~~`packages/experimental/cua-windows/native/entry/ShellBroker.cs`~~ | **2026-12-14 随上游退休，不再需要**：上游 0.3.0 删掉 `ShellBroker`，改用新增的 `ShellLaunch.cs`（`ShellExecuteExW`）启动应用，不再经过 COM 激活，本补丁针对的根因（`ShellWindows` 的 LocalServer 激活返回 `0x80070005`）不复存在。合并到 0.3.0 时直接 `git rm` 该文件、采用上游 `ShellLaunch.cs`；如果日后上游又改回 COM 方案，再按下面这行恢复 |
-| `packages/experimental/cua-windows/native/entry/WindowCapture.cs` | 截图的尺寸基准从 WGC 的 `item.Size` 改成 DWM geometry：`item.Size` 比 `DWMWA_EXTENDED_FRAME_BOUNDS` 大 16x8（125% 缩放下的边框环），`frame.ContentSize` 才等于 DWM bounds。`:84` 改成与 `geometry.Pixels` 比较；编码前若 surface 比 geometry 大，用 `encoder.BitmapTransform.Bounds` 裁掉多出的边框环，`pixelWidth/pixelHeight` 回报裁剪后的尺寸 |
+| ~~`packages/computer-use/cua-windows/native/entry/ShellBroker.cs`~~ | **2026-12-14 随上游退休，不再需要**：上游 0.3.0 删掉 `ShellBroker`，改用新增的 `ShellLaunch.cs`（`ShellExecuteExW`）启动应用，不再经过 COM 激活，本补丁针对的根因（`ShellWindows` 的 LocalServer 激活返回 `0x80070005`）不复存在。合并到 0.3.0 时直接 `git rm` 该文件、采用上游 `ShellLaunch.cs`；如果日后上游又改回 COM 方案，再按下面这行恢复 |
+| `packages/computer-use/cua-windows/native/entry/WindowCapture.cs` | 截图的尺寸基准从 WGC 的 `item.Size` 改成 DWM geometry：`item.Size` 比 `DWMWA_EXTENDED_FRAME_BOUNDS` 大 16x8（125% 缩放下的边框环），`frame.ContentSize` 才等于 DWM bounds。`:84` 改成与 `geometry.Pixels` 比较；编码前若 surface 比 geometry 大，用 `encoder.BitmapTransform.Bounds` 裁掉多出的边框环，`pixelWidth/pixelHeight` 回报裁剪后的尺寸 |
 | `packages/deliverables/workspace-changes/src/git.ts` | 新增 `headCommit()`（`git rev-parse --verify --quiet HEAD`）与 `unpushedCommits()`（`git rev-list --count @{upstream}..HEAD`）；无首次提交、无 upstream、分离 HEAD 三种情况都返回 `null`，只按退出码判断、不抛错 |
 | `packages/deliverables/workspace-changes/src/recorder.ts` | `Baseline` 记下轮首 HEAD；`start()` 里轮首快照与 `headCommit()` 并行（两者都不写 HEAD/index）；`record()` 在文件列表为空时读 HEAD 是否移动，移动则把未推送提交数写进摘要的 `unpushed`，并把「空列表 + 有未推送」也算作要发布的事件；读取失败只 warn，不影响本轮改动列表 |
 | `packages/deliverables/workspace-changes/src/types.ts` | `WorkspaceChangesSummary` 加可选 `unpushed?: number` |
@@ -124,7 +124,7 @@ pnpm --filter @deepseek-ai/dsh-desktop run build
 
 ### CUA helper 的两处 Windows 补丁
 
-启用 `@deepseek-ai/dsh-cua-bundle` 后，Windows 上的 helper（`packages/experimental/cua-windows`）有两个上游 bug，不修就用不了；两处都只在原生 helper 里，TypeScript 侧没有改。
+启用内置自动电脑操作后，Windows 上的 helper（`packages/computer-use/cua-windows`）有两个上游 bug，不修就用不了；两处都只在原生 helper 里，TypeScript 侧没有改。2026-12-16 上游把 CUA 迁入 `packages/computer-use/`、退休 `@deepseek-ai/dsh-cua-bundle` 并改由内置 `ui-cua` 开关接管；`ShellBroker` 已随 0.3.0 删除，只剩第二处截图补丁。
 
 第一处是启动阶段必然失败：`SharedRuntime.Connect` 连不上共享服务时会调用 `ShellBroker.Launch`，让 Explorer 起一个脱离 Host Job 的服务。它原来直接激活 `ShellWindows` 的 CLSID，而这类本地服务器在本机（高完整性、非交互式父进程）上返回 `0x80070005`。换成 `Shell.Application` 的 ProgID 走 `ShellExecute` 即可。
 
@@ -133,7 +133,7 @@ pnpm --filter @deepseek-ai/dsh-desktop run build
 重建（改的是原生 exe，**不用重启 DSH**，provider 每次调用都会 spawn 新的 helper）：
 
 ```powershell
-cd packages\experimental\cua-windows
+cd packages\computer-use\cua-windows
 dotnet publish native\entry\CuaWindows.csproj -c Release -r win-x64 --self-contained true -o native\bin\win-x64 -p:EnableWindowsTargeting=true
 ```
 
@@ -143,8 +143,8 @@ publish 前先 `Get-Process dsh-cua-windows | Stop-Process -Force`，否则旧 h
 
 ```powershell
 Get-Process dsh-cua-windows -ErrorAction SilentlyContinue | Stop-Process -Force
-Move-Item packages\experimental\cua-windows\native\bin\win-x64 D:\AI\Tmp\cua-bin-backup   # 先挪走，别直接删
-dotnet publish packages\experimental\cua-windows\native\entry\CuaWindows.csproj --configuration Release --runtime win-x64 --self-contained true --output packages\experimental\cua-windows\native\bin\win-x64 -p:EnableWindowsTargeting=true
+Move-Item packages\computer-use\cua-windows\native\bin\win-x64 D:\AI\Tmp\cua-bin-backup   # 先挪走，别直接删
+dotnet publish packages\computer-use\cua-windows\native\entry\CuaWindows.csproj --configuration Release --runtime win-x64 --self-contained true --output packages\computer-use\cua-windows\native\bin\win-x64 -p:EnableWindowsTargeting=true
 ```
 
 publish 完 `native\bin\win-x64` 应该只有约 40 个文件、没有 `coreclr.dll` / `hostfxr.dll` / `dsh-cua-windows.dll`。直接手跑 `dsh-cua-windows.exe --shared-server --runtime-key probe --connect-timeout-ms 500` 报 `NATIVE_STARTUP: The helper executable changed before startup` 是**正常**的——`--runtime-key` 是 exe 内容的哈希，只有 DSH 自己算得出来；真正的验收是 CUA 的 `getCapabilities` 能返回。
@@ -175,7 +175,7 @@ pnpm install
 每次跨大版本升级后的自查顺序：
 
 1. 读上游 `docs/upgrade-guide/<版本>/` 下新增的条目，`Change` 段末尾的 “Affected” 说明哪些插件面会变。
-2. 对 profile 里每个非工作区插件跑一遍兼容性判定；工作区 link 的包（`@deepseek-ai/dsh-cua-bundle` 等）跟仓库同版本，天然匹配。
+2. 对 profile 里每个非工作区插件跑一遍兼容性判定；工作区 link 的包（`@deepseek-ai/dsh-session-auto-resume` 等）跟仓库同版本，天然匹配。2026-12-16 合并后 `@deepseek-ai/dsh-cua-bundle` 已退休并由内置 `ui-cua` 接管，`_mytools/build/profile-plugins.json` 的 desktop 与 web 基线均已删掉它；`_mytools/build/fix-cua-integrity.ps1` 已改到 `packages/computer-use/cua-windows/native/bin`。
 3. 重启后看宿主日志里有没有 `dsh: disabling profile plugin <id>: <reason>` 或 `dsh: skipping profile bundle "<name>": <reason>`，那才是真实的拒绝原因；插件页里“关掉的”和“被拒的”长得一样。
 
 0.3.0 这轮还改了几处插件作者会碰到的 API（详见各 upgrade-guide 条目）：`@deepseek-ai/dsh-environment*` 全部改名 `exec-host*`（服务 `ctx.execHosts`、`ToolDefinition.host`）、`ctx.sessionActivities` 改名 `ctx.sessionPanelActivities`、`ctx.sessionProjections` 的 checkpoint 方法删除、`ctx.agentLoop.createAgent` 等移入 `ctx.agents`。本副本的树外插件没有用到这些（它们只 import `@deepseek-ai/schemastery` 与 `@deepseek-ai/dsh-credentials`），所以只处理了上面的版本声明。
@@ -195,6 +195,8 @@ pnpm exec tsx scripts/verify-translation-pairing.ts --write apps/desktop/README.
 `--write` 会按**合并后**的中英正文重算该段摘要。实例：2026-11-25 合并 `2e39e70496`→`4b399c39a6` 就卡在这里，重算后 `installation-ownership` 段落记为 `e1b178730bb046f7` / `1d5fe6c686ef82d8`。
 
 判断真冲突还是假冲突：`git diff $base HEAD -- <file>` 只看到哈希行变动，就是假冲突；看到正文行变动才需要人工判断本地那句话怎么落位。
+
+2026-12-16 合并 `5cbf6b8d61` 时 `docs/development.i18n.yaml` 也撞了一次：上游重写了 `typescript-project-layout` 段并把 animator 路径改成 `packages/computer-use/cua-animations`，本地的 `.cache/tmp` 那一句保留在 animator 段之后；正文自动合并后按合并后的正文重算，该段摘要记为 `en: 14a8ea401089ce6f` / `zh: f50ad6575678c34e`。
 
 顺序不能颠倒：本地补丁改动过的正文若被上游在同一段落重写，合并后要先确认补丁句子还在（例如 `git grep -n setFullscreen -- apps/desktop/README.md apps/desktop/README.zh.md`），再跑 `--write`；顺序反过来会把丢句子的文本盖章成「已确认」。
 

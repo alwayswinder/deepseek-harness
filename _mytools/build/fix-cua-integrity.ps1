@@ -25,7 +25,7 @@ if ($env:OS -ne 'Windows_NT') {
     return
 }
 
-$bin = Join-Path $RepositoryRoot 'packages/experimental/cua-windows/native/bin'
+$bin = Join-Path $RepositoryRoot 'packages/computer-use/cua-windows/native/bin'
 if (-not (Test-Path -LiteralPath $bin)) {
     Write-Verbose "fix-cua-integrity: no helper output at $bin, skipping"
     return

@@ -96,12 +96,14 @@ for (const [code, plan] of Object.entries(BUY_PLAN)) {
   }
 }
 buys.sort((a, b) => a.gap - b.gap)
-lines.push('买点：')
-if (buys.length) {
-  for (const b of buys) {
-    const gapText = b.gap <= 0 ? '已到' : `差${b.gap.toFixed(1)}%`
-    lines.push(`${b.name} ${b.tier} ${priceLabel(b.quote)} ${gapText} 补${b.amount / 10000}万`)
-  }
-} else lines.push('暂无有效行情')
+if (Object.keys(BUY_PLAN).length) {
+  lines.push('买点：')
+  if (buys.length) {
+    for (const b of buys) {
+      const gapText = b.gap <= 0 ? '已到' : `差${b.gap.toFixed(1)}%`
+      lines.push(`${b.name} ${b.tier} ${priceLabel(b.quote)} ${gapText} 补${b.amount / 10000}万`)
+    }
+  } else lines.push('暂无有效行情')
+}
 
 console.log(lines.join('\n'))

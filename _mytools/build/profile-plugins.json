@@ -11,6 +11,7 @@
         "@local/dsh-little-icon": "link:_mytools/Plugins/dsh-littleIcon",
         "@local/dsh-temp-space": "link:_mytools/Plugins/dsh-temp-space",
         "@local/dsh-quick-dialog": "link:_mytools/Plugins/dsh-quick-dialog",
+        "@local/dsh-qq-chat-preset": "link:_mytools/Plugins/qq-chat-preset",
         "dsh-qq-plugin": "^1.0.5",
         "dshmarket": "^1.88.1",
         "@deepseek-ai/dsh-session-auto-resume": "link:packages/experimental/session-auto-resume"
@@ -22,6 +23,7 @@
         "@local/dsh-temp-space",
         "@local/dsh-quick-dialog",
         "@local/dsh-fish-tank",
+        "@local/dsh-qq-chat-preset",
         "dsh-qq-plugin",
         "@local/dsh-little-icon",
         "dshmarket",

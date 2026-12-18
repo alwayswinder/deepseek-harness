@@ -1,0 +1,12 @@
+{
+  "name": "@local/dsh-qq-legacy-preset",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "仅供已开始的旧 QQ 会话恢复的兼容预设；不再路由新会话，组合等同标准模式。",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

@@ -1,15 +1,13 @@
-# QQ 渠道专用预设 chat 模式：组合沿用内置 standard，只把自动压缩阈值改成 35%。
-# 另挂一个 Host 插件，把 QQ 工作区里创建的会话（含定时任务）显式路由到 qq-chat。
-# 其他会话使用的 standard 保持内置默认值。
+# 已停用的 QQ 专用 chat 模式留下的兼容声明。
+# DSH 会锁定已开始会话的预设；历史会话仍记录着 qq-chat，需要同 id 才能恢复。
+# 该 id 不再路由给任何新会话；组合回到标准模式（自动压缩阈值 80%）。
 - insert:
-    - id: qq-chat-preset
-      name: '@local/dsh-qq-chat-preset'
     - id: preset-qq-chat
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: qq-chat
-        name: chat 模式
-        description: QQ 渠道专用，上下文压力到 35% 自动压缩。
+        name: 旧 QQ 会话兼容
+        description: 仅供已开始的旧 QQ 会话恢复，等同标准模式；新会话请用标准模式。
         order: 6
         plugins:
           - id: persona
@@ -80,7 +78,7 @@
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
                 config:
-                  thresholdRatio: 0.35
+                  thresholdRatio: 0.8
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner

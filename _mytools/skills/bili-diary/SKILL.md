@@ -24,4 +24,4 @@ description: 运营 B 站账号「攒股收息日记」：整理每日收息素�
 4. `draft` 保存，`show` 复核；把正文和图片先发给用户看。
 5. 用户明确说“发”后再 `publish <id> --user-authorization "<用户原话>"`，成功后把动态链接发回 QQ。若状态是 `unknown`，不要重试——先到账号主页核对是否已发出。发布后把用户对结果的指导追加到 `写作手册.md` 的迭代记录并同步规则。
 
-首次使用或用户新给规则时，先更新工具目录的 `settings.json`/规则文档以及 `_mytools/chat/会话交接.md`，别靠记忆。
+首次使用或用户新给规则时，先更新工具目录的 `settings.json`/规则文档以及个人隐私库里的 `chat/会话交接.md`（temp-space 数据目录；本机 `$DSH_HOME/temp-space/chat/会话交接.md`），别靠记忆。

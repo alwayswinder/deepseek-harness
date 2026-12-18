@@ -64,17 +64,67 @@ if (!existsSync(file)) {
 const snapshot = JSON.parse(readFileSync(file, 'utf8'))
 const positions = (snapshot.positions ?? []).filter((p) => p.code && p.qty > 0)
 
+const requestedIds = [
+  ...positions.map((p) => secid(p.code)),
+  ...INDEXES.map((i) => i[0]),
+  ...EXTRA.map((e) => e.secid),
+]
 const url =
-  'http://push2.eastmoney.com/api/qt/ulist.np/get?secids=' +
-  [
-    ...positions.map((p) => secid(p.code)),
-    ...INDEXES.map((i) => i[0]),
-    ...EXTRA.map((e) => e.secid),
-  ].join(',') +
+  'https://push2.eastmoney.com/api/qt/ulist.np/get?secids=' +
+  requestedIds.join(',') +
   '&fields=f2,f3,f12,f14,f18&fltt=1'
-const resp = await fetch(url, { headers: { Referer: 'http://quote.eastmoney.com/' } })
-if (!resp.ok) throw new Error(`行情接口 ${resp.status}`)
-const data = (await resp.json()).data
+
+/** 东财接口被重置时改用腾讯行情，并换算成同一套 f2/f3/f12/f14/f18 字段。 */
+async function fetchTencentQuotes(ids) {
+  const symbols = ids
+    .map((id) => {
+      const [market, code] = id.split('.')
+      return market === '1' ? `sh${code}` : market === '0' ? `sz${code}` : null
+    })
+    .filter(Boolean)
+  const response = await fetch('https://qt.gtimg.cn/q=' + symbols.join(','), { signal: AbortSignal.timeout(8000) })
+  if (!response.ok) throw new Error(`腾讯行情接口 ${response.status}`)
+  const text = new TextDecoder('gbk').decode(new Uint8Array(await response.arrayBuffer()))
+  const diff = []
+  for (const line of text.split('\n')) {
+    const match = line.match(/^v_([a-z]{2}\d{6})="([^"]*)"/)
+    if (!match) continue
+    const f = match[2].split('~')
+    if (f.length < 35) continue
+    const code = match[1].slice(2)
+    const unit = 10 ** decimals(code)
+    const price = Number(f[3])
+    const pct = Number(f[32])
+    const prevClose = Number(f[4])
+    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(pct)) continue
+    diff.push({
+      f12: code,
+      f14: f[1],
+      f2: Math.round(price * unit),
+      f3: Math.round(pct * 100),
+      f18: Number.isFinite(prevClose) && prevClose > 0 ? Math.round(prevClose * unit) : undefined,
+    })
+  }
+  if (!diff.length) throw new Error('腾讯行情接口没有返回有效行情')
+  return { diff }
+}
+
+async function fetchQuotes() {
+  try {
+    const resp = await fetch(url, {
+      headers: { Referer: 'https://quote.eastmoney.com/' },
+      signal: AbortSignal.timeout(4000),
+    })
+    if (!resp.ok) throw new Error(`行情接口 ${resp.status}`)
+    const data = (await resp.json()).data
+    if (!data?.diff?.length) throw new Error('行情接口没有返回数据')
+    return data
+  } catch {
+    return await fetchTencentQuotes(requestedIds)
+  }
+}
+
+const data = await fetchQuotes()
 const byCode = new Map((data?.diff ?? []).map((d) => [String(d.f12), d]))
 
 const rows = []

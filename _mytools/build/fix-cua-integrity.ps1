@@ -25,9 +25,20 @@ if ($env:OS -ne 'Windows_NT') {
     return
 }
 
-$bin = Join-Path $RepositoryRoot 'packages/computer-use/cua-windows/native/bin'
+$native = Join-Path $RepositoryRoot 'packages/computer-use/cua-windows/native'
+if (-not (Test-Path -LiteralPath $native)) {
+    Write-Verbose "fix-cua-integrity: no cua-windows native sources at $native, skipping"
+    return
+}
+
+$bin = Join-Path $native 'bin'
+# DSH 启动后才会用 .NET SDK 在 native/bin 下自动构建 helper。若启动时该目录
+# 还不存在，先建好带 High 继承的 bin 目录（native/.gitignore 已忽略它），
+# 让随后生成的 helper 继承 High；否则它会继承仓库的 Low 标签，在 UIPI 下
+# 无法操作正常窗口。bin 的父目录 native 不存在时说明此 checkout 没有该包。
 if (-not (Test-Path -LiteralPath $bin)) {
-    New-Item -ItemType Directory -Path $bin -Force | Out-Null
+    [System.IO.Directory]::CreateDirectory($bin) | Out-Null
+    Write-Verbose "fix-cua-integrity: created helper output root at $bin"
 }
 
 # 显式设置会在已有继承 ACE 之外写入一条 ACE；重复执行是幂等的。

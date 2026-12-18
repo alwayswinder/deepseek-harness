@@ -9,12 +9,14 @@ DeepSeek Harness 的树外插件：在设置页（插件 → 插件配置）提�
 
 对话输入框下方的汇总条只报**一个**账户：当前对话正在使用的 LLM 路由所属的那个。每个账户用 `providers` 列出自己名下的路由 id，所以在服务商之间切换模型时，条上的数字跟着换，而不是并排多出一组。没有任何账户认领的路由完全不计量；刚启动、还没见过请求的 Host 没有路由，此时列出全部账户。
 
+汇总条位于输入框卡片下方的底部状态行：宽度足够时从卡片左缘开始，与居中的统计读数同一行；较窄时单独占一行，排在它们上方。空白的新会话首页不显示这条汇总。
+
 装了持仓盈亏插件（`dsh-ths-holdings`）时，这条汇总条最前面会多一个不带标签的当日盈亏金额，数字来自它的 `/api/stock-pnl`。宿主在非交易时段（A 股 9:30–11:35、13:00–15:05 之外，以及周末与休市日）只回答 `market_open: false`，这时那一格不显示，条上也不会留一个停盘期间的旧数字；`poll_ms` 由宿主给出，休市期间远长于开盘时的 20 秒。
 
 ## 工作原理
 
 - **Host 侧**（`index.js`，纯 ESM）：通过 harness 凭据服务解析每个账户的凭据、拉取余额或额度读数，把会话 token 用量折算成按账户、按本地日期记账的账本并持久化在 `$DSH_HOME/storages/deepseek-usage-meter.json`，同时跟踪每个非 subagent 会话最近一次请求的路由，再把去抖后的快照发布到 `deepseek-usage` Config 的热更新 `metrics` 字段。
-- **浏览器侧**（`client.js`）：手工构建的 lazy-CJS 工厂 bundle，通过 `window.__ModuleLoader__.load` 注册。卡片经 `ctx.configForms` 读取 `deepseek-usage` 表单并渲染其中的 `metrics` 字段；标准配置镜像把 Host 的发布送达浏览器，无需自定义 RPC。
+- **浏览器侧**（`client.js`）：手工构建的 lazy-CJS 工厂 bundle，通过 `window.__ModuleLoader__.load` 注册。卡片经 `ctx.configForms` 读取 `deepseek-usage` 表单并渲染其中的 `metrics` 字段；标准配置镜像把 Host 的发布送达浏览器，无需自定义 RPC。汇总条注册在 `conversation.composer.dock`，并注入一小段样式表，按底部行的稳定 data 属性把它摆在卡片左下。
 
 不修改任何 harness 包。该插件位于包树之外，因此上游更新与构建不受影响。移除方式：`dsh plugin --profile web remove @local/dsh-deepseek-usage`。
 

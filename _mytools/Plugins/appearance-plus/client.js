@@ -262,6 +262,24 @@ window.__ModuleLoader__.load({
       imageTooLarge: '图片不能超过 20 MB。',
       imageStoreFailed: '本地图片保存失败，请换一张较小的图片。',
       saveFailed: '保存失败：',
+      weather: '天气壁纸',
+      weatherEnabled: '在两侧空白处显示',
+      weatherKind: '天气',
+      'weatherKind.auto': '跟随实时天气',
+      'weatherKind.clear': '晴',
+      'weatherKind.cloud': '多云',
+      'weatherKind.rain': '雨',
+      'weatherKind.snow': '雪',
+      'weatherKind.thunder': '雷暴',
+      'weatherKind.fog': '雾',
+      weatherIntensity: '强度',
+      weatherCity: '城市',
+      weatherCityPlaceholder: '留空则按 IP 自动定位',
+      weatherRefresh: '刷新天气',
+      weatherRefreshing: '刷新中…',
+      weatherUnknown: '尚未获取天气',
+      weatherStale: '本次刷新失败，沿用上次结果',
+      weatherHint: '动画只画在对话列两侧的空白处，不覆盖对话内容。天气数据来自 uapis.cn，每 30 分钟更新一次；无网络时沿用上一次结果。',
     })
 
     const en = Object.freeze({
@@ -304,8 +322,693 @@ window.__ModuleLoader__.load({
       imageTooLarge: 'The image must be 20 MB or smaller.',
       imageStoreFailed: 'The local image could not be saved. Try a smaller image.',
       saveFailed: 'Save failed: ',
+      weather: 'Weather wallpaper',
+      weatherEnabled: 'Show in the side gutters',
+      weatherKind: 'Weather',
+      'weatherKind.auto': 'Follow live weather',
+      'weatherKind.clear': 'Clear',
+      'weatherKind.cloud': 'Cloudy',
+      'weatherKind.rain': 'Rain',
+      'weatherKind.snow': 'Snow',
+      'weatherKind.thunder': 'Thunder',
+      'weatherKind.fog': 'Fog',
+      weatherIntensity: 'Intensity',
+      weatherCity: 'City',
+      weatherCityPlaceholder: 'Leave empty to locate by IP',
+      weatherRefresh: 'Refresh weather',
+      weatherRefreshing: 'Refreshing…',
+      weatherUnknown: 'No weather yet',
+      weatherStale: 'Refresh failed, showing the last result',
+      weatherHint: 'The animation paints only the empty gutters beside the conversation column, never over it. Conditions come from uapis.cn and refresh every 30 minutes; without a network the last result stays on screen.',
     })
 
+    // Weather wallpaper
+    //
+    // The shell leaves an empty gutter on each side of the conversation
+    // column. This layer paints an ambient sky there and nothing over the
+    // conversation itself, so the animation never competes with reading. The
+    // preferences are device-local display settings, like a local background
+    // image, so they live in localStorage instead of the Host schema.
+    // ---------------------------------------------------------------------
+    const WEATHER_KEY = 'dsh.appearance-plus.weather.v1'
+    const WEATHER_EVENT = 'dsh-appearance-weather'
+    const WEATHER_KINDS = Object.freeze(['auto', 'clear', 'cloud', 'rain', 'snow', 'thunder', 'fog'])
+    const WEATHER_DEFAULTS = Object.freeze({ enabled: false, kind: 'auto', intensity: 1, city: '' })
+    const WEATHER_REFRESH_MS = 30 * 60 * 1000
+    const WEATHER_CITY_MAX = 40
+    const WEATHER_EDGE_GAP = 10
+    const WEATHER_MAX_FPS = 40
+
+    /** Read this device's weather preferences, tolerating absent or corrupt storage. */
+    function readWeatherSettings() {
+      try {
+       const raw = JSON.parse(localStorage.getItem(WEATHER_KEY) || '{}')
+       return {
+         enabled: raw.enabled === true,
+         kind: WEATHER_KINDS.includes(raw.kind) ? raw.kind : WEATHER_DEFAULTS.kind,
+         intensity: clamp(Number(raw.intensity) || WEATHER_DEFAULTS.intensity, 0.3, 1.6),
+         city: typeof raw.city === 'string' ? raw.city.slice(0, WEATHER_CITY_MAX) : '',
+       }
+     } catch {
+       return { ...WEATHER_DEFAULTS }
+     }
+   }
+
+   /** Persist one preference set and let the layer and the settings page agree on it. */
+   function writeWeatherSettings(next) {
+     try {
+       localStorage.setItem(WEATHER_KEY, JSON.stringify(next))
+     } catch {
+       // Storage may be full or denied; the in-memory value still drives the layer.
+     }
+     window.dispatchEvent(new CustomEvent(WEATHER_EVENT, { detail: next }))
+     return next
+   }
+
+   /** Map the provider's Chinese condition text onto one of the painted skies. */
+   function weatherKindOf(text) {
+     const value = String(text || '')
+     if (value.includes('雷')) return 'thunder'
+     if (value.includes('雪') || value.includes('冰粒') || value.includes('霰')) return 'snow'
+     if (value.includes('雨')) return 'rain'
+     if (value.includes('雾') || value.includes('霾') || value.includes('沙') || value.includes('尘')) return 'fog'
+     if (value.includes('阴') || value.includes('云')) return 'cloud'
+     return 'clear'
+   }
+
+   /**
+    * Current conditions for one place. The provider resolves an empty city from
+    * the caller's address, so the default needs no location permission; a named
+    * city is looked up once for its centre coordinates.
+    */
+   function createWeatherFeed() {
+     let snapshot = { at: 0, kind: 'cloud', phrase: '', temperature: null, place: '', failed: false }
+     let inflight = null
+     const listeners = new Set()
+
+     async function readJson(url) {
+       const response = await fetch(url, { headers: { accept: 'application/json' } })
+       if (!response.ok) throw new Error(String(response.status))
+       return response.json()
+     }
+
+     function publish(next) {
+       snapshot = next
+       for (const listener of listeners) {
+         try { listener(snapshot) } catch (error) { void error }
+       }
+       return snapshot
+     }
+
+     async function load(settings, force) {
+       if (!force && Date.now() - snapshot.at < WEATHER_REFRESH_MS) return snapshot
+       if (inflight !== null) return inflight
+       inflight = (async () => {
+         try {
+           const city = String((settings && settings.city) || '').trim()
+           let url = 'https://uapis.cn/api/v1/misc/weather'
+           if (city !== '') {
+             const found = await readJson('https://uapis.cn/api/v1/misc/district?keywords=' + encodeURIComponent(city))
+             const hit = found && Array.isArray(found.results)
+               ? found.results.find((item) => item && item.center && Number.isFinite(Number(item.center.lat)))
+               : null
+             if (hit) url += '?lon=' + hit.center.lng + '&lat=' + hit.center.lat
+           }
+           const data = await readJson(url)
+           const place = [data.province, data.city, data.district]
+             .filter((part) => typeof part === 'string' && part !== '')
+             .join(' · ')
+           return publish({
+             at: Date.now(),
+             kind: weatherKindOf(data.weather),
+             phrase: String(data.weather || ''),
+             temperature: Number.isFinite(Number(data.temperature)) ? Number(data.temperature) : null,
+             place: place || '当前位置',
+             failed: false,
+           })
+         } catch (error) {
+           // Keep the previous sky on screen and retry sooner than the normal cadence.
+           return publish({ ...snapshot, at: Date.now() - WEATHER_REFRESH_MS + 120000, failed: true, error: String((error && error.message) || error) })
+         } finally {
+           inflight = null
+         }
+       })()
+       return inflight
+     }
+
+     return {
+       get: () => snapshot,
+       load,
+       subscribe(listener) {
+         listeners.add(listener)
+         return () => { listeners.delete(listener) }
+       },
+     }
+   }
+
+   let weatherFeedShared = null
+
+   /** One feed per browser half: the settings page and the layer read the same conditions. */
+   function weatherFeed() {
+     if (weatherFeedShared === null) weatherFeedShared = createWeatherFeed()
+     return weatherFeedShared
+   }
+
+   /** Sky colours per condition, day and night. Muted so the gutters stay ambient. */
+   function weatherSky(kind, night) {
+     if (night) {
+       if (kind === 'clear') return ['#0b1b2e', '#1d3c5c', 'rgba(120,180,255,0.55)']
+       if (kind === 'cloud') return ['#121a24', '#2b3947', 'rgba(150,170,190,0.5)']
+       if (kind === 'rain') return ['#0d1620', '#243543', 'rgba(140,165,190,0.55)']
+       if (kind === 'snow') return ['#101d2b', '#31465c', 'rgba(190,215,240,0.6)']
+       if (kind === 'thunder') return ['#0a0f16', '#202a36', 'rgba(170,190,215,0.5)']
+       return ['#141b23', '#2c3742', 'rgba(160,175,190,0.45)']
+     }
+     if (kind === 'clear') return ['#8ec8f2', '#dcefff', 'rgba(255,255,255,0.75)']
+     if (kind === 'cloud') return ['#93a6b8', '#d3dde7', 'rgba(255,255,255,0.7)']
+     if (kind === 'rain') return ['#62778a', '#9fb0bf', 'rgba(232,242,250,0.7)']
+     if (kind === 'snow') return ['#8fa6bd', '#e4eef8', 'rgba(255,255,255,0.85)']
+     if (kind === 'thunder') return ['#4a5665', '#78869a', 'rgba(220,232,244,0.6)']
+     return ['#b3bfc9', '#e0e7ee', 'rgba(255,255,255,0.6)']
+   }
+
+   /**
+    * Paint the two gutters. Every band runs its own particle set sized by the
+    * band area, so a wide window gets more drops instead of stretched ones.
+    */
+   function createWeatherLayer() {
+     // The canvas is created on the first enable, so a profile that never turns
+     // the sky on leaves the document untouched.
+     let canvas = null
+     function ensureCanvas() {
+       if (canvas !== null) return canvas
+       canvas = document.createElement('canvas')
+       canvas.dataset.dshAppearanceWeather = 'true'
+       canvas.setAttribute('aria-hidden', 'true')
+       canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;display:block;'
+       return canvas
+     }
+     let settings = readWeatherSettings()
+     let mounted = false
+     let mountTimer = 0
+     let frame = 0
+     let running = false
+     let lastStamp = 0
+     let builtFor = ''
+     let bands = []
+     let width = 0
+     let height = 0
+      let night = false
+      let stars = []
+      let boltAt = 0
+      let boltSeed = 0
+      let context = null
+      let measuredAt = 0
+      let measuredKey = ''
+
+     function isNight() {
+       const hour = new Date().getHours()
+       return hour < 6 || hour >= 18
+     }
+
+     /**
+      * Find the shell's three-column grid: an element under #root whose tracks add
+      * up to the viewport width. A direct-child lookup misses it once a portal layer
+      * renders first, which silently dropped the left gutter.
+      * @returns the track widths from the sidebar to the right bar, or null.
+      */
+     function findShell() {
+       const root = document.getElementById('root')
+       if (root === null) return null
+       const queue = []
+       for (const child of root.children) queue.push(child)
+       let guard = 0
+       while (queue.length > 0 && guard < 80) {
+         guard += 1
+         const element = queue.shift()
+         const style = getComputedStyle(element)
+         if (style.display === 'grid' && style.gridTemplateColumns !== 'none') {
+           const tracks = style.gridTemplateColumns.split(/\s+/)
+             .map((value) => parseFloat(value))
+             .filter((value) => Number.isFinite(value))
+           if (tracks.length >= 2) {
+             const total = tracks.reduce((sum, value) => sum + value, 0)
+             if (Math.abs(total - window.innerWidth) < 80) return tracks
+           }
+         }
+         for (const child of element.children) queue.push(child)
+       }
+       return null
+     }
+     /** Resolve the conversation column so the sky stops at its edge. */
+     function measure() {
+       const vw = window.innerWidth
+       const vh = window.innerHeight
+        let sidebarRight = 0
+        let rightEdge = vw
+        // Without a readable shell grid the sidebar's edge is unknown, and a
+        // left band would paint over the sidebar; the right band needs no such
+        // guess because the window edge bounds it.
+        let shellKnown = false
+        const shell = findShell()
+        if (shell !== null) {
+          shellKnown = true
+          sidebarRight = Math.max(0, shell[0])
+          if (shell.length >= 3) rightEdge = vw - Math.max(0, shell[2])
+        }
+       let contentLeft = null
+       let contentRight = null
+       for (const editor of document.querySelectorAll('textarea, [contenteditable="true"]')) {
+         const rect = editor.getBoundingClientRect()
+         if (rect.width < 240 || rect.height < 16) continue
+         if (contentLeft === null || rect.width > contentRight - contentLeft) {
+           contentLeft = rect.left
+           contentRight = rect.right
+         }
+       }
+       if (contentLeft === null) {
+         const span = Math.max(0, rightEdge - sidebarRight)
+         const centre = Math.min(920, span * 0.74)
+         contentLeft = sidebarRight + (span - centre) / 2
+         contentRight = contentLeft + centre
+       }
+        return {
+          left: shellKnown
+            ? { x0: Math.max(0, sidebarRight), x1: Math.max(sidebarRight, contentLeft - WEATHER_EDGE_GAP) }
+            : { x0: 0, x1: 0 },
+          right: { x0: Math.min(rightEdge, contentRight + WEATHER_EDGE_GAP), x1: rightEdge },
+          h: vh,
+        }
+      }
+
+     function makeCloud(bandWidth) {
+       return {
+         x: Math.random() * bandWidth,
+         y: 40 + Math.random() * 240,
+         rx: 180 + Math.random() * 220,
+         ry: 60 + Math.random() * 90,
+         speed: 9 + Math.random() * 18,
+         alpha: 0.10 + Math.random() * 0.16,
+       }
+     }
+
+     function makeDrop(bandWidth, seed) {
+       return {
+         x: Math.random() * bandWidth,
+         y: seed ? Math.random() * height : -30 - Math.random() * 120,
+         len: 14 + Math.random() * 26,
+         speed: 520 + Math.random() * 460,
+         drift: 60 + Math.random() * 90,
+         alpha: 0.16 + Math.random() * 0.26,
+         w: 0.8 + Math.random() * 0.7,
+       }
+     }
+
+     function makeFlake(bandWidth, seed) {
+       return {
+         x: Math.random() * bandWidth,
+         y: seed ? Math.random() * height : -20 - Math.random() * 80,
+         r: 0.9 + Math.random() * 2.1,
+         speed: 26 + Math.random() * 52,
+         sway: 0.4 + Math.random() * 1.4,
+         phase: Math.random() * Math.PI * 2,
+         alpha: 0.28 + Math.random() * 0.5,
+       }
+     }
+
+     /** Rebuild the two bands; particle counts follow the painted area. */
+     function build() {
+       const geometry = measure()
+       const kind = settings.kind === 'auto' ? weatherFeed().get().kind : settings.kind
+       const intensity = settings.intensity
+       width = window.innerWidth
+       height = geometry.h
+       night = isNight()
+        bands = [geometry.left, geometry.right].map((band, index) => {
+          const bandWidth = Math.max(0, band.x1 - band.x0)
+          const area = bandWidth * height
+          const cloudCount = Math.round(clamp(Math.sqrt(area) / 90, 2, 7) * intensity)
+          const cloudSet = []
+          for (let i = 0; i < cloudCount; i += 1) cloudSet.push(makeCloud(bandWidth))
+          const drops = []
+          const flakes = []
+          if (kind === 'rain' || kind === 'thunder') {
+            const count = Math.round(clamp(area / 5200, 20, 260) * intensity)
+            for (let i = 0; i < count; i += 1) drops.push(makeDrop(bandWidth, true))
+          }
+          if (kind === 'snow') {
+            const count = Math.round(clamp(area / 12000, 12, 130) * intensity)
+            for (let i = 0; i < count; i += 1) flakes.push(makeFlake(bandWidth, true))
+          }
+          return { ...band, side: index === 0 ? 'left' : 'right', w: bandWidth, clouds: cloudSet, drops, flakes }
+        })
+       stars = []
+       if (kind === 'clear' && night) {
+         for (let i = 0; i < 90; i += 1) {
+           stars.push({ x: Math.random(), y: Math.random() * 0.62, r: 0.4 + Math.random() * 1.1, a: 0.15 + Math.random() * 0.6, phase: Math.random() * Math.PI * 2 })
+         }
+       }
+       builtFor = kind + '|' + intensity + '|' + width + 'x' + height + '|' + (night ? 'n' : 'd')
+     }
+
+     function ensureSize() {
+       const ratio = Math.min(2, window.devicePixelRatio || 1)
+       const targetW = Math.round(window.innerWidth * ratio)
+       const targetH = Math.round(window.innerHeight * ratio)
+       if (canvas.width !== targetW || canvas.height !== targetH) {
+         canvas.width = targetW
+         canvas.height = targetH
+       }
+     }
+
+     function skyTop(band, ctx2d) {
+       const kind = settings.kind === 'auto' ? weatherFeed().get().kind : settings.kind
+       const [top, bottom] = weatherSky(kind, night)
+       const gradient = ctx2d.createLinearGradient(0, 0, 0, height)
+       gradient.addColorStop(0, top)
+       gradient.addColorStop(1, bottom)
+       return gradient
+     }
+
+      /**
+       * Fade the gutter out against the conversation column so no hard edge shows.
+       * The band is already translated to its own origin, so the inner edge is
+       * `w` on the left band and `0` on the right one.
+       */
+      function fadeInner(band, ctx2d) {
+        const inward = Math.min(170, band.w * 0.55)
+        if (inward < 8) return
+        const from = band.side === 'left' ? band.w : 0
+        const to = band.side === 'left' ? band.w - inward : inward
+        const gradient = ctx2d.createLinearGradient(from, 0, to, 0)
+        gradient.addColorStop(0, 'rgba(0,0,0,1)')
+        gradient.addColorStop(1, 'rgba(0,0,0,0)')
+        ctx2d.globalCompositeOperation = 'destination-out'
+        ctx2d.fillStyle = gradient
+        ctx2d.fillRect(0, 0, band.w, height)
+        // Top and bottom blend into the window chrome and the composer edge.
+        const vertical = ctx2d.createLinearGradient(0, 0, 0, height)
+        vertical.addColorStop(0, 'rgba(0,0,0,0.85)')
+        vertical.addColorStop(0.18, 'rgba(0,0,0,0)')
+        vertical.addColorStop(0.82, 'rgba(0,0,0,0)')
+        vertical.addColorStop(1, 'rgba(0,0,0,0.7)')
+        ctx2d.fillStyle = vertical
+        ctx2d.fillRect(0, 0, band.w, height)
+        ctx2d.globalCompositeOperation = 'source-over'
+      }
+
+     function paintBand(band, ctx2d, dt, now) {
+       if (band.w < 10) return
+       const kind = settings.kind === 'auto' ? weatherFeed().get().kind : settings.kind
+       ctx2d.save()
+       ctx2d.beginPath()
+       ctx2d.rect(band.x0, 0, band.w, height)
+       ctx2d.clip()
+       ctx2d.translate(band.x0, 0)
+
+       // The gutters sit on the page's own surface colour, so the sky has to stay
+      // translucent or it reads as a pasted rectangle instead of light.
+      ctx2d.globalAlpha = 0.62
+       ctx2d.fillStyle = skyTop(band, ctx2d)
+       ctx2d.fillRect(0, 0, band.w, height)
+       ctx2d.globalAlpha = 1
+
+       if (kind === 'clear' && night && stars.length > 0) {
+         for (const star of stars) {
+           const twinkle = 0.6 + 0.4 * Math.sin(now / 1400 + star.phase)
+           ctx2d.globalAlpha = star.a * twinkle
+           ctx2d.fillStyle = '#ffffff'
+           ctx2d.beginPath()
+           ctx2d.arc(star.x * band.w, star.y * height, star.r, 0, Math.PI * 2)
+           ctx2d.fill()
+         }
+         ctx2d.globalAlpha = 1
+       }
+
+       for (const cloud of band.clouds) {
+         cloud.x += cloud.speed * dt
+         if (cloud.x - cloud.rx > band.w) cloud.x = -cloud.rx
+         const gradient = ctx2d.createRadialGradient(cloud.x, cloud.y, 0, cloud.x, cloud.y, cloud.rx)
+         gradient.addColorStop(0, 'rgba(255,255,255,' + cloud.alpha.toFixed(3) + ')')
+         gradient.addColorStop(0.6, 'rgba(255,255,255,' + (cloud.alpha * 0.45).toFixed(3) + ')')
+         gradient.addColorStop(1, 'rgba(255,255,255,0)')
+         ctx2d.save()
+         ctx2d.translate(cloud.x, cloud.y)
+         ctx2d.scale(1, cloud.ry / cloud.rx)
+         ctx2d.translate(-cloud.x, -cloud.y)
+         ctx2d.fillStyle = gradient
+         ctx2d.beginPath()
+         ctx2d.arc(cloud.x, cloud.y, cloud.rx, 0, Math.PI * 2)
+         ctx2d.fill()
+         ctx2d.restore()
+       }
+
+       if (kind === 'rain' || kind === 'thunder') {
+         ctx2d.lineCap = 'round'
+         for (const drop of band.drops) {
+           drop.y += drop.speed * dt
+           drop.x += drop.drift * dt
+           if (drop.y - drop.len > height || drop.x > band.w + 40) {
+             Object.assign(drop, makeDrop(band.w, false))
+           }
+           const tail = drop.speed === 0 ? 1 : drop.drift / drop.speed
+           ctx2d.strokeStyle = 'rgba(235,245,255,' + drop.alpha.toFixed(3) + ')'
+           ctx2d.lineWidth = drop.w
+           ctx2d.beginPath()
+           ctx2d.moveTo(drop.x, drop.y)
+           ctx2d.lineTo(drop.x - tail * drop.len, drop.y - drop.len)
+           ctx2d.stroke()
+         }
+       }
+
+       if (kind === 'snow') {
+         for (const flake of band.flakes) {
+           flake.y += flake.speed * dt
+           flake.phase += flake.sway * dt
+           if (flake.y - flake.r > height) Object.assign(flake, makeFlake(band.w, false))
+           const x = flake.x + Math.sin(flake.phase) * 14
+           ctx2d.fillStyle = 'rgba(255,255,255,' + flake.alpha.toFixed(3) + ')'
+           ctx2d.beginPath()
+           ctx2d.arc(x, flake.y, flake.r, 0, Math.PI * 2)
+           ctx2d.fill()
+         }
+       }
+
+       if (kind === 'fog') {
+         const drift = (now / 90) % (band.w + 400)
+         for (let i = 0; i < 3; i += 1) {
+           const x = ((drift + i * 260) % (band.w + 400)) - 200
+           const gradient = ctx2d.createRadialGradient(x, height * (0.35 + i * 0.16), 0, x, height * (0.35 + i * 0.16), 260)
+           gradient.addColorStop(0, 'rgba(255,255,255,0.10)')
+           gradient.addColorStop(1, 'rgba(255,255,255,0)')
+           ctx2d.fillStyle = gradient
+           ctx2d.fillRect(0, 0, band.w, height)
+         }
+       }
+
+       if (kind === 'thunder') {
+         if (now > boltAt) {
+           boltAt = now + 5200 + Math.random() * 7600
+           boltSeed = 0.5 + Math.random() * 0.5
+         }
+         const since = boltAt - now
+         if (since > 0 && since < 420) {
+           const strength = since < 90 ? 0.5 : 0.18
+           ctx2d.fillStyle = 'rgba(226,240,255,' + (strength * boltSeed).toFixed(3) + ')'
+           ctx2d.fillRect(0, 0, band.w, height)
+         }
+       }
+
+        fadeInner(band, ctx2d)
+        ctx2d.restore()
+      }
+
+      function render(dt, now) {
+        ensureSize()
+        const kinds = settings.kind === 'auto' ? weatherFeed().get().kind : settings.kind
+        const signature = kinds + '|' + settings.intensity + '|' + window.innerWidth + 'x' + window.innerHeight + '|' + (night ? 'n' : 'd')
+        // The conversation column moves when a panel opens, and the composer is
+        // the only reliable probe of it, so the geometry is re-read on a cadence.
+        if (now - measuredAt > 1500) {
+          measuredAt = now
+          const probe = measure()
+          const key = Math.round(probe.left.x1) + ':' + Math.round(probe.right.x0) + ':' + Math.round(probe.h)
+          if (key !== measuredKey) {
+            measuredKey = key
+            builtFor = ''
+          }
+        }
+        if (signature !== builtFor) build()
+        if (context === null) context = canvas.getContext('2d')
+        const ctx2d = context
+        if (ctx2d === null) return
+        const ratio = canvas.width / window.innerWidth
+        ctx2d.setTransform(ratio, 0, 0, ratio, 0, 0)
+        ctx2d.clearRect(0, 0, window.innerWidth, window.innerHeight)
+        for (const band of bands) paintBand(band, ctx2d, dt, now)
+      }
+
+     function loop(stamp) {
+       if (!running) return
+       frame = requestAnimationFrame(loop)
+       const dt = Math.min(0.06, Math.max(0, (stamp - lastStamp) / 1000))
+       if (dt < 1 / WEATHER_MAX_FPS) return
+       lastStamp = stamp
+       render(dt, stamp)
+     }
+
+     function start() {
+       if (running) return
+       running = true
+       lastStamp = 0
+       frame = requestAnimationFrame(loop)
+     }
+
+      function stop() {
+        running = false
+        if (frame !== 0) cancelAnimationFrame(frame)
+        frame = 0
+        if (context !== null) context.clearRect(0, 0, canvas.width, canvas.height)
+      }
+
+     function onVisibility() {
+       if (document.hidden) stop()
+       else if (settings.enabled) start()
+     }
+
+     function onResize() {
+       builtFor = ''
+     }
+
+     function applySettings(next) {
+       settings = next
+       if (!settings.enabled) {
+         stop()
+         if (canvas !== null && canvas.parentNode !== null) canvas.parentNode.removeChild(canvas)
+         mounted = false
+         return
+       }
+       if (!mounted) {
+         document.body.appendChild(ensureCanvas())
+         mounted = true
+         window.addEventListener('resize', onResize, { passive: true })
+         document.addEventListener('visibilitychange', onVisibility)
+       }
+       builtFor = ''
+       void weatherFeed().load(settings, false)
+       start()
+     }
+
+     function syncFromStorage() {
+       applySettings(readWeatherSettings())
+     }
+
+     function onExternalSettings(event) {
+       applySettings(event && event.detail ? event.detail : readWeatherSettings())
+     }
+     window.addEventListener(WEATHER_EVENT, onExternalSettings)
+     const unsubscribeFeed = weatherFeed().subscribe(() => { builtFor = '' })
+
+     return {
+       mount() {
+         if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+         syncFromStorage()
+         if (mountTimer === 0) mountTimer = setTimeout(syncFromStorage, 1200)
+       },
+       refresh() {
+         void weatherFeed().load(readWeatherSettings(), true)
+       },
+       dispose() {
+         stop()
+         if (mountTimer !== 0) {
+           clearTimeout(mountTimer)
+           mountTimer = 0
+         }
+         window.removeEventListener(WEATHER_EVENT, onExternalSettings)
+         unsubscribeFeed()
+         window.removeEventListener('resize', onResize)
+         document.removeEventListener('visibilitychange', onVisibility)
+         if (canvas !== null && canvas.parentNode !== null) canvas.parentNode.removeChild(canvas)
+         mounted = false
+       },
+     }
+   }
+
+   /** Settings block for the weather wallpaper, bound to this device's storage. */
+   function WeatherSection(props) {
+     const [settings, setSettings] = React.useState(readWeatherSettings)
+     const [snapshot, setSnapshot] = React.useState(weatherFeed().get)
+     const [busy, setBusy] = React.useState(false)
+     React.useEffect(() => weatherFeed().subscribe(setSnapshot), [])
+     const disabled = props.disabled === true
+     const t = props.t
+
+     function commit(patch) {
+       const next = writeWeatherSettings({ ...settings, ...patch })
+       setSettings(next)
+     }
+
+     function onRefresh() {
+       setBusy(true)
+       void weatherFeed().load(settings, true).finally(() => { setBusy(false) })
+     }
+
+     const condition = snapshot.phrase === ''
+       ? t('weatherUnknown')
+       : snapshot.phrase + (snapshot.temperature === null ? '' : ' · ' + Math.round(snapshot.temperature) + '°')
+     const place = snapshot.place === '' ? '' : snapshot.place
+
+     return h('section', { style: sectionStyle() },
+       h('strong', { style: { fontSize: '14px' } }, t('weather')),
+       h('label', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+         h('input', {
+           type: 'checkbox',
+           checked: settings.enabled === true,
+           disabled,
+           onChange: () => commit({ enabled: !settings.enabled }),
+         }),
+         h('span', null, t('weatherEnabled')),
+       ),
+       h('label', { style: { display: 'grid', gridTemplateColumns: '130px 1fr', gap: '12px', alignItems: 'center' } },
+         h('span', null, t('weatherKind')),
+         h('select', {
+           value: settings.kind,
+           disabled,
+           onChange: (event) => commit({ kind: event.target.value }),
+           style: { height: '34px', padding: '5px 9px', borderRadius: '8px', border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)' },
+         }, ...['auto', 'clear', 'cloud', 'rain', 'snow', 'thunder', 'fog'].map((kind) => h('option', { key: kind, value: kind }, t('weatherKind.' + kind)))),
+       ),
+       h(RangeRow, {
+         label: t('weatherIntensity'),
+         value: Math.round(settings.intensity * 100),
+         min: 30, max: 160, step: 5, suffix: '%',
+         disabled: disabled || !settings.enabled,
+         onChange: (event) => commit({ intensity: clamp(Number(event.target.value) / 100, 0.3, 1.6) }),
+       }),
+       h('label', { style: { display: 'grid', gridTemplateColumns: '130px 1fr', gap: '12px', alignItems: 'center' } },
+         h('span', null, t('weatherCity')),
+         h('input', {
+           type: 'text',
+           value: settings.city,
+           disabled,
+           placeholder: t('weatherCityPlaceholder'),
+           onChange: (event) => {
+             const city = event.target.value.slice(0, WEATHER_CITY_MAX)
+             setSettings({ ...settings, city })
+           },
+           onBlur: () => commit({ city: settings.city }),
+           style: { height: '34px', boxSizing: 'border-box', padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)' },
+         }),
+       ),
+       h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
+         h('span', { style: { color: 'var(--dsw-alias-label-secondary)', lineHeight: '18px' } },
+           (place === '' ? '' : place + ' · ') + condition + (snapshot.failed ? ' · ' + t('weatherStale') : '')),
+         h('button', { type: 'button', disabled: disabled || busy, onClick: onRefresh, style: buttonStyle(false, disabled || busy) },
+           busy ? t('weatherRefreshing') : t('weatherRefresh')),
+       ),
+       h('span', { style: { color: 'var(--dsw-alias-label-secondary)', lineHeight: '18px' } }, t('weatherHint')),
+     )
+   }
     function paletteFor(preset) {
       return PALETTES.find((palette) => palette.id === preset)
     }
@@ -1264,6 +1967,7 @@ body[${LOCK_ATTR}]::after {
           }),
           h('span', { style: { color: 'var(--dsw-alias-label-secondary)', lineHeight: '18px' } }, props.t('lockHint')),
         ),
+        h(WeatherSection, { t: props.t, disabled }),
         h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
           h('button', { type: 'button', disabled, onClick: () => { clearLocalPreview(); apply({ ...DEFAULTS }, 0) }, style: buttonStyle(false, disabled) }, props.t('reset')),
           processingImage && h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, props.t('processingImage')),
@@ -1287,6 +1991,13 @@ body[${LOCK_ATTR}]::after {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'appearance-plus: dictionaries')
         const background = createBackgroundManager()
         ctx.effect(() => () => { background.dispose() }, 'appearance-plus: background layer')
+        // The sky paints the gutters beside the conversation column; it mounts
+        // only when this device turned it on.
+        const weather = createWeatherLayer()
+        ctx.effect(() => {
+          weather.mount()
+          return () => { weather.dispose() }
+        }, 'appearance-plus: weather layer')
         // A Color theme arrives as a theme token override, so the surface
         // colours the wallpaper derives from it change on the same event.
         ctx.effect(() => ctx.on('theme/change', () => { background.refreshColors() }), 'appearance-plus: surface colours')

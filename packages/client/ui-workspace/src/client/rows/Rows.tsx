@@ -484,9 +484,11 @@ export function SearchResultItem({
 }
 
 /**
- * One top-level 32px session row: leading 16px cell (status dot, or the
+ * One top-level session row: leading 16px cell (status dot, or the
  * leading seat while the row's primary state is idle), title, relative time or
- * compact pending label, and the row actions menu. A row that owns a state dot
+ * compact pending label, and the row actions menu. The flat list adds a second
+ * line naming the Session's Workspace, which makes that row 44px tall instead
+ * of 32px and keeps the time level with the title. A row that owns a state dot
  * keeps that cell and renders no seat, so an ambient automation mark never
  * appears beside the row's own state dot. An archived row keeps the cell blank:
  * neither marker renders there, and its live status stays on the hover card.
@@ -580,12 +582,14 @@ export function SessionNodeItem({
     renameArmed.current = false
     onRenameRequest(node.id, row.title)
   }, [node.id, onRenameRequest, row.title])
+  const workspace = row.workspace
   const ownRow = (
     <div
       ref={rowRef}
       data-row-key={`session:${node.id}`}
       className={clsx(
         css.sessionRow, selected && css.selected, menuOpen && css.menuOpen,
+        workspace !== undefined && css.withWorkspace,
         row.archived && css.archived,
         drag?.marker === 'before' && css.dropBefore, drag?.marker === 'after' && css.dropAfter,
       )}
@@ -642,14 +646,17 @@ export function SessionNodeItem({
           ? <SessionStatusDots statuses={statuses} />
           : renderSlot('sidebar.session.row.leading', { sessionId: node.id }))}
       </span>
-      <MarqueeText
-        ref={titleRef}
-        className={css.title}
-        onMouseDown={armRename}
-        onDoubleClick={row.blank || !renamable ? undefined : requestRename}
-      >
-        {title}
-      </MarqueeText>
+      <span className={css.sessionText}>
+        <MarqueeText
+          ref={titleRef}
+          className={css.title}
+          onMouseDown={armRename}
+          onDoubleClick={row.blank || !renamable ? undefined : requestRename}
+        >
+          {title}
+        </MarqueeText>
+        {workspace !== undefined && <span className={css.workspace}>{workspace}</span>}
+      </span>
       {/* Blank rows have no first prompt, so neither trailing details nor
           actions for existing content are available. */}
       {!row.blank && (

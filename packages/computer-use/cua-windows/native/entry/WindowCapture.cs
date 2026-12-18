@@ -19,12 +19,19 @@ internal sealed class WindowCapture
     {
         var geometry = window.Geometry(app, context);
         using var bitmap = await CaptureBitmap(window.Handle, geometry, context);
-        // Capture pixels can differ from the visible window bounds; the Host maps screenshot pixels to those bounds.
+        var cropWidth = (uint)geometry.Pixels.Width;
+        var cropHeight = (uint)geometry.Pixels.Height;
+        if (bitmap.PixelWidth < cropWidth || bitmap.PixelHeight < cropHeight)
+            throw new NativeFailure("WINDOW_CHANGED", "The captured size is smaller than the window bounds; capture the window again");
 
         using var stream = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
         context.Check();
         encoder.SetSoftwareBitmap(bitmap);
+        // The capture surface covers the whole capture item, which includes the frame ring that DWM excludes from the
+        // extended frame bounds; keep only the pixels the window geometry describes so image coordinates stay usable.
+        if (bitmap.PixelWidth != cropWidth || bitmap.PixelHeight != cropHeight)
+            encoder.BitmapTransform.Bounds = new BitmapBounds { X = 0, Y = 0, Width = cropWidth, Height = cropHeight };
         await encoder.FlushAsync();
         context.Check();
         if (4 * ((stream.Size + 2) / 3) > (ulong)context.Config.MaxResponseBytes)
@@ -45,7 +52,7 @@ internal sealed class WindowCapture
         return new
         {
             mimeType = "image/png", data = Convert.ToBase64String(bytes),
-            pixelWidth = bitmap.PixelWidth, pixelHeight = bitmap.PixelHeight,
+            pixelWidth = cropWidth, pixelHeight = cropHeight,
             windowId = window.Id.ToString(CultureInfo.InvariantCulture),
             bounds = current.Bounds, coordinateSpace = "window-pixels",
         };

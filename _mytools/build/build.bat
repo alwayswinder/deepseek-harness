@@ -242,6 +242,15 @@ if errorlevel 2 (
     )
 )
 
+rem An upstream package move leaves only generated output (native/, lib/,
+rem node_modules/) under the retired packages/*/* directory, with no package.json.
+rem The upstream cleaner refuses those unknown entries and every full build used
+rem to fail in its clean step. The helper moves those manifest-less output roots
+rem into the checkout's ignored .cache/retired-package-residue/<time>/ first; it
+rem only touches untracked directories whose entries are all known build outputs.
+call :relocateRetiredResidue
+if errorlevel 1 goto :finishResidue
+
 echo [build] Cleaning previous build outputs...
 rem A file the previous app instance left an open handle on - desktop.log, almost
 rem always - makes Node's recursive rm fail with EBUSY on Windows, and that ends a
@@ -446,6 +455,16 @@ rem running" is the one outcome this step must never report as fine.
 if not "%errorlevel%"=="0" exit /b 1
 exit /b 0
 
+:relocateRetiredResidue
+if not defined NODE_CMD call :findNode
+if not defined NODE_CMD (
+    echo [build] Node was not found; cannot check retired package output before clean.
+    exit /b 1
+)
+"%NODE_CMD%" "%SCRIPT_DIR%relocate-retired-package-residue.mjs" --root "%DSH_REPO%"
+if errorlevel 1 exit /b 1
+exit /b 0
+
 :detachCachedPrimaryRuntime
 set "DESKTOP_PRIMARY_RUNTIME=%DSH_REPO%\apps\desktop\.desktop-build\targets\win-x64\runtime\primary-runtime"
 fsutil reparsepoint query "%DESKTOP_PRIMARY_RUNTIME%" >nul 2>&1
@@ -496,6 +515,10 @@ exit /b 1
 
 :finishClean
 call :finish clean 1
+exit /b 1
+
+:finishResidue
+call :finish residue 1
 exit /b 1
 
 :finishBuild

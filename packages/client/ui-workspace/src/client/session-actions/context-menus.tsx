@@ -9,10 +9,26 @@ import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type {
   ArchiveSessionInjected, ForkSessionInjected, PinSessionInjected, RenameSessionInjected, SessionIdInjected,
 } from '../contract/slots.ts'
+import type { SessionGroupBy } from '../stores.ts'
+
+/**
+ * Browsing-view facts the flat-list hide action reads and the write it makes.
+ * The action carries no Host permission: it changes this browser's view only.
+ */
+type FlatListHide = {
+  /** Live browsing-view snapshot: the grouping mode and the flat-hidden set. */
+  readonly view: ObservableSnapshot<{
+    readonly groupBy: SessionGroupBy
+    readonly flatHiddenSessionIds?: readonly string[]
+  }>
+  /** Hide one Session from the single list, or restore it to that list. */
+  readonly setHidden: (sessionId: SessionId, hidden: boolean) => void
+}
 
 type Actions = Omit<PinSessionInjected & ArchiveSessionInjected, 'hooks'>
   & ForkSessionInjected & RenameSessionInjected & SessionIdInjected
   & { readonly markSession: (sessionId: SessionId, unread: boolean) => void }
+  & { readonly flatList: FlatListHide }
 
 /**
  * Register built-in actions while retaining the legacy Slot for external components.
@@ -69,6 +85,23 @@ export function registerSessionMenus(ctx: Context, actions: Actions): void {
     id: 'fork', label: t('menu.fork'), icon: { key: 'workspace.fork' }, commandId: 'session.fork' as ShortcutCommandId,
     run: () => { actions.forkSession(target.sessionId) },
   }] : [])
+  // Hiding is a single-list view preference, not an archive: the Session keeps
+  // its account position and stays openable, and grouped views keep listing it.
+  // Only the view that drops the row offers hiding; restoring is offered
+  // wherever the row is still shown.
+  const hiddenFromFlatList = (target: ContextMenuTargetMap['session']): boolean =>
+    (actions.flatList.view.getSnapshot().flatHiddenSessionIds ?? []).includes(target.sessionId)
+  register('flat-hide', 400, [], (target) => {
+    if (archived(target)) return []
+    const hidden = hiddenFromFlatList(target)
+    if (!hidden && actions.flatList.view.getSnapshot().groupBy !== 'flat') return []
+    return [{
+      id: 'toggle',
+      label: t(hidden ? 'menu.showInFlatList' : 'menu.hideInFlatList'),
+      icon: { key: hidden ? 'workspace.showInFlatList' : 'workspace.hideInFlatList' },
+      run: () => { actions.flatList.setHidden(target.sessionId, !hidden) },
+    }]
+  }, [actions.flatList.view])
   const copyId = (sessionId: SessionId, separatorBefore: boolean): MenuAction => ({
     id: 'copy', label: t('menu.sessionId'), icon: { key: 'workspace.copy' }, separatorBefore,
     run: () => actions.copySessionId(sessionId),

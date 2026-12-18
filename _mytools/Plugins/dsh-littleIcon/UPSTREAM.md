@@ -19,22 +19,37 @@
 | `apps/desktop/src/preload-app.ts` | `createProductApi()` 里加 `window: { setFullscreen: (...) => ipcRenderer.invoke(DESKTOP_IPC.windowSetFullscreen, fullscreen) }` |
 | `apps/desktop/tests/preload-app.spec.ts` | 新增 1 条断言：`dshDesktop.window.setFullscreen(true)` 恰好以 `windowSetFullscreen, true` 调一次 IPC，并回传主进程的答案 |
 | `apps/desktop/README.md`、`apps/desktop/README.zh.md` | preload 暴露面那一段补一句 `dshDesktop.window.setFullscreen(boolean)` 的用途；改完用 `pnpm exec tsx scripts/verify-translation-pairing.ts --write apps/desktop/README.md` 重新记录摘要 |
-| `packages/computer-use/cua-windows/native/entry/WindowCapture.cs` | `CaptureBitmap` 里 `frame.ContentSize` 的比较基准从 `item.Size` 改成 DWM 的 `geometry.Pixels`：125% 缩放下 `item.Size` 比 `DWMWA_EXTENDED_FRAME_BOUNDS` 大 16x8（边框环），`frame.ContentSize` 才等于 DWM bounds。2026-12-18 的上游提交删除了「截图像素 != geometry 就报错」的检查，改由 Host 把 screenshot 像素按比例映射到 bounds，因此原先在编码前裁剪边框环的补丁不再保留 |
+| ~~`packages/computer-use/cua-windows/native/entry/ShellBroker.cs`~~ | **2026-12-14 随上游退休，不再需要**：上游 0.3.0 删掉 `ShellBroker`，改用新增的 `ShellLaunch.cs`（`ShellExecuteExW`）启动应用，不再经过 COM 激活，本补丁针对的根因（`ShellWindows` 的 LocalServer 激活返回 `0x80070005`）不复存在。合并到 0.3.0 时直接 `git rm` 该文件、采用上游 `ShellLaunch.cs`；如果日后上游又改回 COM 方案，再按下面这行恢复 |
+| `packages/computer-use/cua-windows/native/entry/WindowCapture.cs` | 截图的尺寸基准从 WGC 的 `item.Size` 改成 DWM geometry：`item.Size` 比 `DWMWA_EXTENDED_FRAME_BOUNDS` 大 16x8（125% 缩放下的边框环），`frame.ContentSize` 才等于 DWM bounds。`:84` 改成与 `geometry.Pixels` 比较；编码前若 surface 比 geometry 大，用 `encoder.BitmapTransform.Bounds` 裁掉多出的边框环，`pixelWidth/pixelHeight` 回报裁剪后的尺寸 |
 | `packages/deliverables/workspace-changes/src/git.ts` | 新增 `headCommit()`（`git rev-parse --verify --quiet HEAD`）与 `unpushedCommits()`（`git rev-list --count @{upstream}..HEAD`）；无首次提交、无 upstream、分离 HEAD 三种情况都返回 `null`，只按退出码判断、不抛错 |
 | `packages/deliverables/workspace-changes/src/recorder.ts` | `Baseline` 记下轮首 HEAD；`start()` 里轮首快照与 `headCommit()` 并行（两者都不写 HEAD/index）；`record()` 在文件列表为空时读 HEAD 是否移动，移动则把未推送提交数写进摘要的 `unpushed`，并把「空列表 + 有未推送」也算作要发布的事件；读取失败只 warn，不影响本轮改动列表 |
 | `packages/deliverables/workspace-changes/src/types.ts` | `WorkspaceChangesSummary` 加可选 `unpushed?: number` |
 | `packages/client/ui-deliverables/src/changes.ts` | `ChangesSummary` 的 `Pick` 加 `unpushed`；`isChangesSummary` 接受可选正整数 |
 | `packages/client/ui-deliverables/src/present-open.ts` | 摘要路由的 `Response.json` 补发 `unpushed`（可选字段，未推送时才出现）；漏了它客户端永远收不到该计数 |
-| `packages/extensions/cordis-host-runner/src/api-catalog.ts` | 生成物（`pnpm run gen-cordis-api`）：`WorkspaceChangesSummary` 的声明补上 `unpushed?: number` |
+| `packages/extensions/tool-cordis/src/api-catalog.ts` | 生成物（`pnpm run gen-cordis-api`）：`WorkspaceChangesSummary` 的声明补上 `unpushed?: number` |
 | `packages/client/ui-deliverables/src/client/ChangedFiles.tsx`、`ChangedFiles.module.css` | 有未推送数时在卡片底部加一行提示；文件列表为空时整张卡片就是这一行 |
 | `packages/client/ui-deliverables/src/client/Deliverables.tsx` | 卡片渲染条件从 `files.length > 0` 放宽为 `files.length > 0 \|\| unpushed !== undefined` |
 | `packages/client/ui-deliverables/src/client/locales.ts` | 加 `changes.unpushed` 键（8 种语言） |
 | `packages/deliverables/workspace-changes/README.md`、`README.zh.md`、`README.i18n.yaml`、`packages/client/ui-deliverables/README.md`、`README.zh.md`、`README.i18n.yaml` | 摘要段与正文段落补「未推送提交」的说明；改完用 `pnpm exec tsx scripts/verify-translation-pairing.ts --write packages/deliverables/workspace-changes/README.md packages/client/ui-deliverables/README.md` 重新记录摘要 |
 | `docs/subsystems/deliverables.md`、`deliverables.zh.md` | `WorkspaceChangesSummary` 的 `ts type-equiv` 代码块补 `unpushed` |
-| `packages/deliverables/workspace-changes/tests/git.spec.ts`、`tests/plugin.spec.ts`、`packages/client/ui-deliverables/tests/deliverables.client.spec.tsx`、`tests/changes-open.host.spec.ts` | 新增断言：HEAD 与 upstream 的读取、只提交轮次的摘要、读取失败的降级、卡片的两种形态、摘要校验、摘要路由返回 `unpushed` |
+| `packages/deliverables/workspace-changes/tests/git.spec.ts`、`tests/plugin.spec.ts`、`packages/client/ui-deliverables/tests/deliverables.client.spec.tsx`、`tests/changes-open.host.spec.ts` | 新增断言：HEAD 与 upstream 的读取、只提交轮次的摘要、读取失败的降级、卡片的两种形态、摘要校验、摘要路由返回 `unpushed`。2026-12-07 合并上游后同步版 `ctx.sessions.create` 与 `SessionStore.create` 已被移除，测试里建会话改用测试工具包的 `await createLiveSession(ctx, { id: brandString<SessionId>('…'), meta: { cwd } })` |
 | `apps/web/package.json` | `build` 脚本改为 `node --import ./scripts/windows-build-temp.mjs ./node_modules/vite/bin/vite.js build`，`watch`、`build:preview` 改走 `pnpm run build`：Windows 下 esbuild 的临时文件落在仓库 `.cache/tmp`，不再被 `%TEMP%` 的安全代理拒绝删除 |
 | `apps/web/scripts/windows-build-temp.mjs` | 新增文件：win32 上创建 `.cache/tmp` 并把 `TEMP`/`TMP` 指过去，只影响构建进程及其子进程；根因是这台机器拒绝 `%TEMP%` 下 esbuild 临时文件的删除（`remove ...: Access is denied`） |
 | `docs/development.md`、`development.zh.md`、`development.i18n.yaml` | 构建命令一节补一句「Windows 上 Web 构建把 esbuild 临时文件放在 `.cache/tmp`」；两侧改完用 `pnpm exec tsx scripts/verify-translation-pairing.ts --write docs/development.md` 重新记录摘要 |
+| `packages/client/ui-workspace/src/client/tree.ts` | `SessionNode` 加可选 `workspace`（单列表行标题下的工作区名）；`deriveFlat` 加第 5 个参数 `workspaces` 并用同文件已有的 `workspaceLabels()` 填充，工作区名与目录名都为空时不写字段。恢复：删字段与参数，`.map` 回到 `sessionNode(...)` |
+| `packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx` | `FlatList` 的 `Pick<SessionTreeProps, …>` 加 `'workspaces'`，`deriveFlat` 调用补该参数；`<FlatList>` 调用处加 `workspaces={orderedWorkspaces}` |
+| `packages/client/ui-workspace/src/client/rows/Rows.tsx` | 标题与副标题包进 `.sessionText`；`row.workspace` 有值时加 `css.withWorkspace` 并在标题下渲染 `<span className={css.workspace}>`；`SessionNodeItem` 与模块 JSDoc 补两行说明 |
+| `packages/client/ui-workspace/src/client/rows/Rows.module.css` | 新增 `.sessionRow.withWorkspace`（44px）、`.sessionText`（承接原 `.sessionRow .title` 的 `flex: 1` 与左右外边距）、`.sessionRow .title`（改 `flex: none; margin: 0`）、`.workspace`（12px/16px、tertiary）、`.sessionRow.withWorkspace .rowResting`（顶部对齐标题行）；`.sessionRow.archived .workspace` 跟随归档灰 |
+| `packages/client/ui-workspace/tests/tree.client.spec.ts`、`rows.client.spec.tsx`、`workspace-browser.client.spec.tsx`、`browser-styles.client.spec.ts` | `deriveFlat` 调用补 `noWorkspaces` 并新增工作区名/目录回退用例；`rows.client.spec.tsx` 的行内导航多一层 `parentElement`；`workspace-browser.client.spec.tsx` 两处「平铺后分组标题不存在」改成「行内出现工作区名」；`browser-styles.client.spec.ts` 的行高与标题外边距契约 |
+| `packages/client/ui-workspace/README.md`、`README.zh.md`、`README.i18n.yaml` | 单列表行标题下方标注工作区名、单列表行高 44px；改完用 `pnpm exec tsx scripts/verify-translation-pairing.ts --write packages/client/ui-workspace/README.md` 重新记录摘要 |
+| `packages/client/ui-workspace/src/client/stores.ts` | `WorkspaceViewState` 加可选 `flatHiddenSessionIds`（单列表隐藏集合，与 `archivedFilter` 一样缺省即无）；actions 加 `setFlatHidden`、`retainFlatHidden`（只保留账号仍知道的 id）、`clearFlatHidden`。持久化键仍是 `dsh.workspace.view.v5`，旧快照缺该字段按空集读 |
+| `packages/client/ui-workspace/src/client/tree.ts` | `deriveFlat` 加第 6 个参数 `hiddenSessionIds: ReadonlySet<string>`，成员过滤时排除；被隐藏的会话在 `sessionIds` 里保留原位置，恢复后回到原位。恢复：删参数与该过滤条件 |
+| `packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx` | 读 `flatHiddenSessionIds` 生成 Set 与计数（`flatHiddenCount`），账号基线就绪后 `retainFlatHidden` 清理失效 id；`ViewOptionsMenu` 在有隐藏项时多一组「恢复单列表中隐藏的 {n} 个会话」；`EmptySessions` 在单列表被隐藏清空时提示数量并提供「全部显示」；`FlatList` 把 Set/计数/恢复回调传下去 |
+| `packages/client/ui-workspace/src/client/session-actions/context-menus.tsx` | 新增 `session.flat-hide` 菜单项（order 400，ID `session.flat-hide/toggle`）：单列表模式下对未归档行显示「在单列表中隐藏」，其余模式下仅对已隐藏行显示「在单列表中显示」；已归档行不提供。actions 参数加 `flatList: { view, setHidden }` |
+| `packages/client/ui-workspace/src/client/index.ts` | `contextMenu.icon` 注册 `workspace.hideInFlatList`（eye-off）与 `workspace.showInFlatList`（eye）；`registerSessionMenus` 调用补 `flatList: { view: viewInstance, setHidden }` |
+| `packages/client/ui-workspace/src/client/locales.ts` | 8 种语言各加 5 个键：`menu.hideInFlatList`、`menu.showInFlatList`、`viewOptions.showFlatHidden`、`empty.flatHidden`、`empty.showFlatHidden` |
+| `packages/client/ui-workspace/tests/tree.client.spec.ts`、`session-menu-actions.client.spec.ts`、`workspace-browser.client.spec.tsx` | `deriveFlat` 调用补 `noHidden`；新增隐藏行过滤与恢复原位、store 三个 action、菜单项按模式与归档态显隐、视图选项恢复、空态「全部显示」的用例 |
+| `packages/client/ui-workspace/README.md`、`README.zh.md`、`README.i18n.yaml` | 归档段之后补「单列表隐藏」一段（只影响单列表、保留归属与状态、可搜索、视图选项可全恢复、偏好本地）；改完用 `pnpm exec tsx scripts/verify-translation-pairing.ts --write packages/client/ui-workspace/README.md` 重新记录摘要 |
 
 核心就是这一段（合并后若被上游改回 `randomUUID`，把它换回来）：
 
@@ -107,23 +122,63 @@ pnpm --filter @deepseek-ai/dsh-desktop run build
 - **共享是双向的。** 各工作区共用一个 Cookie 库，意味着在 A 项目里登录的站点在 B 项目里也带着同一份登录态（这正是用户要的效果，但它不再是隔离边界）。
 - **如果登录仍然不保留**，说明 chat 把会话放在 `sessionStorage` 或按设备指纹绑定——那要换方案，例如把菜单项改成开一个新的 DSH 会话（用的是已登录的 DSH 账号，不碰网页登录）。
 
-### CUA helper 的 Windows 补丁
+### CUA helper 的两处 Windows 补丁
 
-2026-12-18 合并后，Windows 上的 helper 位于 `packages/computer-use/cua-windows`（随上游从 `packages/experimental` 迁来）。同一批上游改动把 `@deepseek-ai/dsh-cua-bundle` 退役，CUA 改为内置的 `ui-cua` 设置；profile 启动时 `migrateCuaBundle` 会把旧的 bundle 行换成 `ui-cua.enabled`。本副本的 `_mytools/build/profile-plugins.json` 已删掉旧 bundle 的登记，否则启动脚本会试图链接一个已不存在的路径。
+启用内置自动电脑操作后，Windows 上的 helper（`packages/computer-use/cua-windows`）有两个上游 bug，不修就用不了；两处都只在原生 helper 里，TypeScript 侧没有改。2026-12-16 上游把 CUA 迁入 `packages/computer-use/`、退休 `@deepseek-ai/dsh-cua-bundle` 并改由内置 `ui-cua` 开关接管；`ShellBroker` 已随 0.3.0 删除，只剩第二处截图补丁。
 
-以前的两处上游 bug 现在只剩第二处还需要补丁。启动路径已由上游重写：`SharedRuntime.StartSharedService` 用带 `CreateBreakawayFromJob` 的 `CreateProcessW` 启动共享服务，`ShellBroker.cs` 被删除，原来的启动补丁不再存在。
+第一处是启动阶段必然失败：`SharedRuntime.Connect` 连不上共享服务时会调用 `ShellBroker.Launch`，让 Explorer 起一个脱离 Host Job 的服务。它原来直接激活 `ShellWindows` 的 CLSID，而这类本地服务器在本机（高完整性、非交互式父进程）上返回 `0x80070005`。换成 `Shell.Application` 的 ProgID 走 `ShellExecute` 即可。
 
-截图方面：helper 把 `frame.ContentSize` 与 `item.Size` 比较，但 WGC 的 item 尺寸包含窗口边框环，比 `DWMWA_EXTENDED_FRAME_BOUNDS` 大（实测 1507x1011 的窗口 `item.Size=1523x1019`）。2026-12-18 的上游提交 `fd2effcfe65` 已删掉截图像素与 geometry 的检查（Host 现在按 screenshot 像素到 bounds 的比例做坐标映射），但 `contentSize` 与 `item.Size` 的检查仍在；本副本只保留把该检查改成对比 `geometry.Pixels` 的补丁（见上表）。诊断工具留在 `D:\AI\Tmp\2026-11-17\wgcprobe`（临时产物，不用保留）。
+第二处是截图永远失败：helper 把 `frame.ContentSize` 与 `item.Size` 比较，但 WGC 的 item 尺寸包含窗口边框环，比 `DWMWA_EXTENDED_FRAME_BOUNDS` 大（实测 1507x1011 的窗口 `item.Size=1523x1019`）。改法见上表；诊断工具留在 `D:\AI\Tmp\2026-11-17\wgcprobe`（临时产物，不用保留）。
 
 重建（改的是原生 exe，**不用重启 DSH**，provider 每次调用都会 spawn 新的 helper）：
 
 ```powershell
-pnpm --dir packages\computer-use\cua-windows run build:native:x64
+cd packages\computer-use\cua-windows
+dotnet publish native\entry\CuaWindows.csproj -c Release -r win-x64 --self-contained true -o native\bin\win-x64 -p:EnableWindowsTargeting=true
 ```
 
 publish 前先 `Get-Process dsh-cua-windows | Stop-Process -Force`，否则旧 helper 锁着 `dsh-cua-windows.dll`，MSB3026 重试十次后失败。
 
-另有一处**不是上游问题**、但同样决定 helper 能否工作：从工作区构建出来的 exe 会继承仓库根的 Low 完整性标签（DSH 的 Windows 沙箱打的），进程也就以 Low 运行，UIPI 让它读不了任何正常窗口。`_mytools\build\fix-cua-integrity.ps1` 给 `native\bin` 设显式 High 标签，`start-desktop.bat` 与 `start-dsh.bat` 每次启动都跑一遍（幂等；`native\bin` 不存在时会先建目录再设标签，所以第一次自动构建的 helper 也会继承 High）。换机器或重新 clone 后第一次构建 helper 之前，这个脚本要先跑过。
+**2026-12-14，0.3.0 合并后必须清空 `native\bin\win-x64` 再 publish**：上游 PR #9525 `refactor(cua-windows): shrink native helper with .NET Framework` 把 helper 从 .NET 10 自包含改成 .NET Framework 4.8，产物从 300+ 个文件缩到约 40 个。但 `dotnet publish --output` **不会删掉旧目录里的 .NET 10 运行时与旧 `dsh-cua-windows.dll`**，新的 net48 主程序集是那个 797KB 的 exe；旧 dll 与旧 `.deps.json`/`.runtimeconfig.json` 留在同目录会让 helper 启动即以 `System.IO.FileLoadException` 退出（事件日志 Application 源 `.NET Runtime`），CUA 侧只表现为 `NATIVE_IO: Writing a helper request failed`。处理办法：
+
+```powershell
+Get-Process dsh-cua-windows -ErrorAction SilentlyContinue | Stop-Process -Force
+Move-Item packages\computer-use\cua-windows\native\bin\win-x64 D:\AI\Tmp\cua-bin-backup   # 先挪走，别直接删
+dotnet publish packages\computer-use\cua-windows\native\entry\CuaWindows.csproj --configuration Release --runtime win-x64 --self-contained true --output packages\computer-use\cua-windows\native\bin\win-x64 -p:EnableWindowsTargeting=true
+```
+
+publish 完 `native\bin\win-x64` 应该只有约 40 个文件、没有 `coreclr.dll` / `hostfxr.dll` / `dsh-cua-windows.dll`。直接手跑 `dsh-cua-windows.exe --shared-server --runtime-key probe --connect-timeout-ms 500` 报 `NATIVE_STARTUP: The helper executable changed before startup` 是**正常**的——`--runtime-key` 是 exe 内容的哈希，只有 DSH 自己算得出来；真正的验收是 CUA 的 `getCapabilities` 能返回。
+
+另有一处**不是上游问题**、但同样决定 helper 能否工作：从工作区构建出来的 exe 会继承仓库根的 Low 完整性标签（DSH 的 Windows 沙箱打的），进程也就以 Low 运行，UIPI 让它读不了任何正常窗口。`_mytools\build\fix-cua-integrity.ps1` 给 `native\bin` 设显式 High 标签，`start-desktop.bat` 与 `start-dsh.bat` 每次启动都跑一遍（幂等）。换机器或重新 clone 后第一次构建 helper 之前，这个脚本要先跑过。
+
+## DSH 大版本升级时的插件兼容处理（2026-12-14，0.2.3-alpha.4 → 0.3.0-rc.1）
+
+DSH 拒绝加载声明要求与运行版本不符的插件：manifest 有 `engines.dsh` 时只按它判定，否则 `peerDependencies` 里每个 `@deepseek-ai/dsh` / `@deepseek-ai/dsh-*` 都必须满足运行版本（`peerDependenciesMeta.optional` 不豁免）。判定在 `packages/boot/app-boot/src/plugin-compatibility.ts`。`^0.2.x` 这种写法天然拒绝 0.3.0，所以每次跨大版本升级都要把 profile 里的插件过一遍。
+
+本轮被拒并已处理：
+
+| 插件 | 原版本 / 原声明 | 处理 |
+| --- | --- | --- |
+| `@deepseek-ai/dsh-feishu` | `0.2.3-alpha.3`，peer 精确到 `0.2.3-alpha.3` | 升到 `0.3.0-rc.1`（它的 peer 精确到 `0.3.0-rc.1`） |
+| `ds-harness-remote` | `0.6.9`，所有 peer 上限 `<0.2.4-0` | 升到 `0.6.11`（peer 增加 `>=0.3.0-alpha.1`） |
+| `dshmarket` | `1.86.1`，`dsh-settings` 上限 `^0.2.2-rc.1` | 升到 `1.88.1`（peer 增加 `^0.3.0-alpha.1`） |
+| `dsh-ths-holdings` | peer `@deepseek-ai/dsh-credentials: ^0.2.0-rc.1` | 改成本仓库的 `^0.2.0-rc.1 \|\| ^0.3.0-alpha.1`，0.2 与 0.3 都能加载 |
+
+`@deepseek-ai/dsh-feishu` 依赖的 `@larksuite/cli` 会换版本并需要跑 postinstall：profile 的 `pnpm-workspace.yaml` 里 `allowBuilds` 放行 `"@larksuite/cli": true` 后 `pnpm install` 才不报 `ERR_PNPM_IGNORED_BUILDS`。升级 registry 插件的命令（在 profile 目录里跑，会改它的 `package.json` 与锁文件）：
+
+```powershell
+cd $env:DSH_HOME\profiles\desktop
+pnpm add "@deepseek-ai/dsh-feishu@0.3.0-rc.1" "ds-harness-remote@0.6.11" "dshmarket@1.88.1"
+pnpm install
+```
+
+每次跨大版本升级后的自查顺序：
+
+1. 读上游 `docs/upgrade-guide/<版本>/` 下新增的条目，`Change` 段末尾的 “Affected” 说明哪些插件面会变。
+2. 对 profile 里每个非工作区插件跑一遍兼容性判定；工作区 link 的包（`@deepseek-ai/dsh-session-auto-resume` 等）跟仓库同版本，天然匹配。2026-12-16 合并后 `@deepseek-ai/dsh-cua-bundle` 已退休并由内置 `ui-cua` 接管，`_mytools/build/profile-plugins.json` 的 desktop 与 web 基线均已删掉它；`_mytools/build/fix-cua-integrity.ps1` 已改到 `packages/computer-use/cua-windows/native/bin`。
+3. 重启后看宿主日志里有没有 `dsh: disabling profile plugin <id>: <reason>` 或 `dsh: skipping profile bundle "<name>": <reason>`，那才是真实的拒绝原因；插件页里“关掉的”和“被拒的”长得一样。
+
+0.3.0 这轮还改了几处插件作者会碰到的 API（详见各 upgrade-guide 条目）：`@deepseek-ai/dsh-environment*` 全部改名 `exec-host*`（服务 `ctx.execHosts`、`ToolDefinition.host`）、`ctx.sessionActivities` 改名 `ctx.sessionPanelActivities`、`ctx.sessionProjections` 的 checkpoint 方法删除、`ctx.agentLoop.createAgent` 等移入 `ctx.agents`。本副本的树外插件没有用到这些（它们只 import `@deepseek-ai/schemastery` 与 `@deepseek-ai/dsh-credentials`），所以只处理了上面的版本声明。
 
 ## 合并上游时的固定冲突
 
@@ -141,4 +196,25 @@ pnpm exec tsx scripts/verify-translation-pairing.ts --write apps/desktop/README.
 
 判断真冲突还是假冲突：`git diff $base HEAD -- <file>` 只看到哈希行变动，就是假冲突；看到正文行变动才需要人工判断本地那句话怎么落位。
 
+2026-12-16 合并 `5cbf6b8d61` 时 `docs/development.i18n.yaml` 也撞了一次：上游重写了 `typescript-project-layout` 段并把 animator 路径改成 `packages/computer-use/cua-animations`，本地的 `.cache/tmp` 那一句保留在 animator 段之后；正文自动合并后按合并后的正文重算，该段摘要记为 `en: 14a8ea401089ce6f` / `zh: f50ad6575678c34e`。
+
 顺序不能颠倒：本地补丁改动过的正文若被上游在同一段落重写，合并后要先确认补丁句子还在（例如 `git grep -n setFullscreen -- apps/desktop/README.md apps/desktop/README.zh.md`），再跑 `--write`；顺序反过来会把丢句子的文本盖章成「已确认」。
+
+## 单列表会话行标题下方显示工作区名（ui-workspace）
+
+需求：侧栏「视图选项 → 分组方式 → 单列表」时，每行会话标题下面用小一号字显示所属工作区名。平铺视图没有分组标题提供这个上下文，同名会话混在一起时认不出归属。
+
+为什么必须改上游：现有扩展点 `sidebar.session.row.leading` 与 `sidebar.session.row.trailing` 都是 `inline: true` 的行内图标位，且 `sidebar.session.row.trailing` 在悬停时会被隐藏；`sidebar.session.row.hover` 只作用于悬停卡片。没有承载「标题下方第二行文字」的插槽，所以改动落在 `packages/client/ui-workspace` 本体。
+
+实现：`deriveFlat` 多收 `workspaces`，用同文件已有的 `workspaceLabels()`（工作区标题；没有任何工作区列出该会话时退回其目录名）给每个 `SessionNode` 填 `workspace`。`SessionNodeItem` 只在有该字段时渲染第二行并加 `withWorkspace`：单列表行 44px，其余模式仍是 32px，分组视图与搜索结果不受影响。
+
+重建（只改客户端 bundle，不需要全量 build）：
+
+```powershell
+pnpm exec tsc -b packages/client/ui-workspace/tsconfig.json
+pnpm --filter @deepseek-ai/dsh-client-ui-workspace bundle
+(Select-String packages\client\ui-workspace\lib\client.js -Pattern 'withWorkspace' -SimpleMatch).Matches.Value   # 应出现
+pnpm exec vitest run packages/client/ui-workspace
+```
+
+生效要重启 DSH：host 启动时把每个插件的 client bundle 与 revision 记在内存里，浏览器刷新不会重新读盘。重启后侧栏切到「分组方式 → 单列表」，每行标题下应出现工作区名，行高约 44px；切回「按工作区」时行高仍是 32px。

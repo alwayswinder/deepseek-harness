@@ -1,0 +1,9 @@
+{
+  "accountName": "攒股收息日记",
+  "autoPublish": false,
+  "scheduledPublishing": false,
+  "publishRequiresExplicitUserRequest": true,
+  "maxTextCharacters": 2000,
+  "maxImages": 9,
+  "timezone": "Asia/Shanghai"
+}

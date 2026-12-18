@@ -124,12 +124,18 @@ describe('WorkspaceBrowser.module.css list', () => {
     expect(declarations('.searchExpanded')?.get('height')).toBe('32px')
     expect(rowDeclarations('.projectRow')?.get('height')).toBe('32px')
     expect(rowDeclarations('.sessionRow')?.get('height')).toBe('32px')
+    // Only the flat list adds the Workspace line under the title, which makes
+    // those rows taller; grouped rows keep the compact height.
+    expect(rowDeclarations('.sessionRow.withWorkspace')?.get('height')).toBe('44px')
+    expect(rowDeclarations('.workspace')?.get('font-size')).toBe('12px')
+    expect(rowDeclarations('.workspace')?.get('line-height')).toBe('16px')
     // One leading status cell for every session row, grouped or flat: the cell
     // hosts either the row's status dot or the leading seat, and it reserves its
-    // own box, so the title's one shared margin below needs no per-view override.
+    // own box, so the text cell's one shared margin below needs no per-view override.
     expect(rowDeclarations('.slot')?.get('width')).toBe('16px')
     expect(rowDeclarations('.slot')?.get('height')).toBe('20px')
-    expect(rowDeclarations('.sessionRow .title')?.get('margin')).toBe('0 12px 0 var(--dsh-sidebar-label-gap)')
+    expect(rowDeclarations('.sessionText')?.get('margin')).toBe('0 12px 0 var(--dsh-sidebar-label-gap)')
+    expect(rowDeclarations('.sessionRow .title')?.get('margin')).toBe('0')
     expect(rowDeclarations('.searchResultRow')?.get('min-height')).toBe('48px')
     expect(rowDeclarations('.searchResultTitle')?.get('margin')).toBe('0 var(--dsh-sidebar-label-gap)')
     expect(rowDeclarations('.sessionRow.selected')?.get('background-color'))
@@ -185,8 +191,9 @@ describe('WorkspaceBrowser.module.css list', () => {
 
   it('marquees a clipped session title on row hover', () => {
     // The shared MarqueeText animates the travel and fades the clipping
-    // edges; the row's stylesheet sizes the cell and keeps it unclipped on hover.
-    expect(rowDeclarations('.sessionRow .title')?.get('flex')).toBe('1')
+    // edges; the row's stylesheet sizes the text cell and keeps it unclipped on hover.
+    expect(rowDeclarations('.sessionText')?.get('flex')).toBe('1')
+    expect(rowDeclarations('.sessionText')?.get('min-width')).toBe('0')
     expect(rowDeclarations('.sessionRow:hover .title')?.get('text-overflow')).toBe('clip')
   })
 

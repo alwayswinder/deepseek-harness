@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write _mytools/Plugins/deepseek-usage/README.md
 /deepseek-usage:
-  en: 9571dffa70e8d9f7
-  zh: 986ce68a0097dd2d
+  en: ebfc0b0814623360
+  zh: e6b827f85124c5f2
 /deepseek-usage/how-it-works:
-  en: 80d1849ea0fa9509
-  zh: 3b01388e5f95dfe4
+  en: 16ff7511389dc4ab
+  zh: 40a2e387bc875746
 /deepseek-usage/installing:
   en: 3046cf211a349370
   zh: e12b4fc987813d87

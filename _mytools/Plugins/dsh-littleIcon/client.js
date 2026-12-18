@@ -48,6 +48,9 @@ window.__ModuleLoader__.load({
     /** The Host route the pet's menu commands arrive on, as Server-Sent Events. */
     const COMMANDS_PATH = '/api/little-icon/commands'
 
+    /** The Host route that asks the pet to show its own menu at the pointer. */
+    const MENU_PATH = '/api/little-icon/menu'
+
     /** The DeepSeek chat site the pet's "chat" entry opens inside DSH. */
     const CHAT_URL = 'https://chat.deepseek.com'
 
@@ -212,6 +215,7 @@ window.__ModuleLoader__.load({
       autoHide: true,
       autoHideSeconds: 0,
       alertNotice: true,
+      pageMenu: true,
       shotDir: '',
       videoClipDir: 'D:/AI/AI-Anim/Video',
       recordDir: 'D:/AI/Tmp/record',
@@ -262,6 +266,8 @@ window.__ModuleLoader__.load({
       autoHideSeconds: '到后台多久才收起',
       alertNotice: '等你回答时提醒',
       alertNoticeHint: '有任务等你回答时，桌宠上方会弹出提示并响一声。',
+      pageMenu: '页面空白处右键弹菜单',
+      pageMenuHint: '在 DSH 界面的空白处右键，弹出桌宠的右键菜单；输入框、选中的文字和 DSH 自己的右键菜单不受影响。',
       pace: '表情节奏',
       paceHint: '每帧停留的毫秒数。',
       advanced: '更多',
@@ -514,6 +520,8 @@ window.__ModuleLoader__.load({
       autoHideSeconds: 'Tuck away after going behind',
       alertNotice: 'Remind me when a task waits for an answer',
       alertNoticeHint: 'When a task is waiting for your answer, the pet shows a notice above itself and plays a short sound.',
+      pageMenu: 'Pet menu on a blank right-click',
+      pageMenuHint: 'A right-click on a blank spot of the DSH page opens the pet\'s menu; text fields, selected text, and DSH\'s own menus are left alone.',
       pace: 'Animation pace',
       paceHint: 'Milliseconds each frame stays on screen.',
       advanced: 'More',
@@ -742,6 +750,45 @@ window.__ModuleLoader__.load({
       listeningFullscreen: 'Fullscreen',
       listeningExitFullscreen: 'Exit fullscreen',
       listeningHint: 'Esc exits · Space play/pause · Left/Right songs',
+    }
+
+    /** Input types whose right-click is not the field's own editing menu. */
+    const NON_TEXT_INPUT_TYPES = new Set([
+      'button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit',
+    ])
+
+    /**
+     * Whether a right-click landed in something that edits text, where the
+     * application's own menu — undo, cut, paste — is what the person expects.
+     * @param node - the event's target.
+     * @returns whether the target is a text field or editable content.
+     */
+    const isEditableTarget = (node) => {
+      if (!(node instanceof Element)) return false
+      if (node.isContentEditable) return true
+      const field = node.closest('input, textarea')
+      if (field === null) return false
+      if (field.tagName === 'TEXTAREA') return true
+      return !NON_TEXT_INPUT_TYPES.has((field.getAttribute('type') ?? 'text').toLowerCase())
+    }
+
+    /**
+     * Whether text is selected, which the application's own menu answers with
+     * Copy. Both halves count: a selection in the page, and one inside a field.
+     * @returns whether anything is selected.
+     */
+    const hasTextSelection = () => {
+      const selection = window.getSelection()
+      if (selection !== null && selection.toString() !== '') return true
+      const active = document.activeElement
+      if (!(active instanceof HTMLInputElement) && !(active instanceof HTMLTextAreaElement)) return false
+      try {
+        return active.selectionStart !== active.selectionEnd
+      } catch {
+        // An input type that has no selection (number, email) throws rather than
+        // answering, and nothing is selected in one.
+        return false
+      }
     }
 
     /** Insert the card stylesheet once per document. */
@@ -2170,6 +2217,10 @@ window.__ModuleLoader__.load({
         h(Row, {
           label: t('alertNotice'), text: t('alertNoticeHint'), inline: true, disabled: !editable,
           control: h('input', toggle('alertNotice')),
+        }),
+        h(Row, {
+          label: t('pageMenu'), text: t('pageMenuHint'), inline: true, disabled: !editable,
+          control: h('input', toggle('pageMenu')),
         }),
         h(Row, {
           label: t('pace'), value: t('milliseconds', { value: draft.frameMs }), text: t('paceHint'), disabled: !editable,
@@ -4114,6 +4165,27 @@ window.__ModuleLoader__.load({
         }
 
         ctx.effect(() => () => { if (timer !== undefined) clearTimeout(timer) }, 'little-icon: pending writes')
+
+        // A right-click on a blank spot of the page opens the pet's own menu at the
+        // pointer. The menu belongs to the pet process, so the page only reports
+        // that a right-click happened; whatever already answered the event keeps
+        // it. This listener runs after the page's own handlers, so a menu of DSH's
+        // own has cancelled the event by now, and a text field or a selection is
+        // left to the native menu the Desktop shell builds for them.
+        const onContextMenu = (event) => {
+          if (event.defaultPrevented) return
+          if (form.getSnapshot().value?.pageMenu === false) return
+          if (isEditableTarget(event.target) || hasTextSelection()) return
+          event.preventDefault()
+          // A menu of DSH's own that is still open is not left standing beside the
+          // pet's: the event it would have closed on is cancelled here.
+          ctx.get('contextMenus')?.close()
+          void fetch(MENU_PATH, { method: 'POST' }).catch((error) => {
+            console.warn('little-icon: the pet could not be asked for its menu', error)
+          })
+        }
+        document.addEventListener('contextmenu', onContextMenu)
+        ctx.effect(() => () => { document.removeEventListener('contextmenu', onContextMenu) }, 'little-icon: page menu')
 
         /**
          * Ask for a folder, through the same picker the workspace panel opens.

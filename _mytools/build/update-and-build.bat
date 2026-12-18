@@ -13,13 +13,17 @@ rem   update-and-build.bat --no-push      skip the push (only when explicitly
 rem                                       asked to keep the commit local)
 rem   update-and-build.bat --check        environment check only; changes nothing
 rem   update-and-build.bat --no-pause     do not wait for a key at the end
+rem   update-and-build.bat --resume-build build HEAD even when upstream has no
+rem                                       new commit (forces a rebuild)
 rem   update-and-build.bat --help
 rem
 rem The upstream remote's name is per clone, so it is resolved instead of
 rem assumed: `deepseek-ai` when it exists, otherwise `upstream`.
 rem
 rem Exit codes: 0 = handed off / check ok, 1 = failure, 2 = merge conflict
-rem (aborted; resolve then rerun), 3 = preflight blocked, 4 = usage error.
+rem (aborted; resolve, commit, rerun: the build resumes automatically because
+rem last-build.json is not a successful build of the new HEAD), 3 = preflight
+rem blocked, 4 = usage error.
 rem ============================================================
 
 for %%I in ("%~f0") do set "SCRIPT_PATH=%%~fI"
@@ -29,12 +33,14 @@ for %%I in ("%SCRIPT_DIR%..\..") do set "DSH_REPO=%%~fI"
 set "MODE="
 set "PUSH=1"
 set "NOPAUSE="
+set "RESUME_BUILD="
 set "USAGE_ERR="
 :parseArgs
 if "%~1"=="" goto :argsDone
 if /i "%~1"=="--check" set "MODE=check" & shift & goto :parseArgs
 if /i "%~1"=="--no-push" set "PUSH=" & shift & goto :parseArgs
 if /i "%~1"=="--no-pause" set "NOPAUSE=1" & shift & goto :parseArgs
+if /i "%~1"=="--resume-build" set "RESUME_BUILD=1" & shift & goto :parseArgs
 if /i "%~1"=="--help" set "MODE=help" & shift & goto :parseArgs
 if /i "%~1"=="-h" set "MODE=help" & shift & goto :parseArgs
 echo [update] Unknown argument: %~1
@@ -86,13 +92,17 @@ for /f "delims=" %%R in ('git rev-parse HEAD') do set "HEAD_AFTER=%%R"
 if "%HEAD_BEFORE%"=="%HEAD_AFTER%" (
     echo [update] Already up to date; nothing new to merge.
     call :pushOrigin
-    goto :done
+    if not defined RESUME_BUILD call :shouldResumeBuild
+    if not defined RESUME_BUILD goto :done
+    echo [update] Last recorded build is not a successful build of HEAD, or --resume-build was given; continuing to build.
+    goto :preflightAndBuild
 )
 
 echo [update] HEAD: %HEAD_BEFORE% -^> %HEAD_AFTER%
 
 call :pushOrigin
 
+:preflightAndBuild
 rem ---- preflight ----------------------------------------------------------------
 echo [update] Running the preflight check...
 node "%SCRIPT_DIR%preflight.mjs" --mode desktop
@@ -145,11 +155,20 @@ git push origin master
 if errorlevel 1 echo [update] Push failed; the local commit stays and the next run retries it.
 exit /b 0
 
+:shouldResumeBuild
+rem Rerunning after a failed build, or after resolving a merge conflict by hand,
+rem reaches "already up to date". Continue to the build when last-build.json
+rem does not prove that this HEAD already finished a successful desktop build.
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%is-build-current.ps1" -Revision "%HEAD_AFTER%" >nul 2>&1
+if errorlevel 1 set "RESUME_BUILD=1"
+exit /b 0
+
 :usage
-echo Usage: update-and-build.bat [--check ^| --no-push ^| --no-pause ^| --help]
+echo Usage: update-and-build.bat [--check ^| --no-push ^| --no-pause ^| --resume-build ^| --help]
 echo   --check    environment check only, changes nothing
 echo   --no-push  skip pushing master to origin (only when asked to)
 echo   --no-pause do not wait for a key at the end
+echo   --resume-build  build HEAD even when upstream has no new commit
 if not defined USAGE_ERR exit /b 0
 exit /b 4
 
@@ -208,6 +227,7 @@ echo [update] The merge hit conflicts; it has been aborted, nothing changed.
 git merge --abort
 git status --short
 echo [update] Resolve the conflict, finish the merge, then rerun this script.
+echo [update] Rerunning continues to the build automatically when HEAD has no successful build yet.
 if not defined NOPAUSE pause
 exit /b 2
 

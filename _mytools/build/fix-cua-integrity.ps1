@@ -25,10 +25,9 @@ if ($env:OS -ne 'Windows_NT') {
     return
 }
 
-$bin = Join-Path $RepositoryRoot 'packages/experimental/cua-windows/native/bin'
+$bin = Join-Path $RepositoryRoot 'packages/computer-use/cua-windows/native/bin'
 if (-not (Test-Path -LiteralPath $bin)) {
-    Write-Verbose "fix-cua-integrity: no helper output at $bin, skipping"
-    return
+    New-Item -ItemType Directory -Path $bin -Force | Out-Null
 }
 
 # 显式设置会在已有继承 ACE 之外写入一条 ACE；重复执行是幂等的。

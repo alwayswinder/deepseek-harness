@@ -19,14 +19,13 @@
 | `apps/desktop/src/preload-app.ts` | `createProductApi()` 里加 `window: { setFullscreen: (...) => ipcRenderer.invoke(DESKTOP_IPC.windowSetFullscreen, fullscreen) }` |
 | `apps/desktop/tests/preload-app.spec.ts` | 新增 1 条断言：`dshDesktop.window.setFullscreen(true)` 恰好以 `windowSetFullscreen, true` 调一次 IPC，并回传主进程的答案 |
 | `apps/desktop/README.md`、`apps/desktop/README.zh.md` | preload 暴露面那一段补一句 `dshDesktop.window.setFullscreen(boolean)` 的用途；改完用 `pnpm exec tsx scripts/verify-translation-pairing.ts --write apps/desktop/README.md` 重新记录摘要 |
-| `packages/experimental/cua-windows/native/entry/ShellBroker.cs` | `Launch` 不再硬编码 `ShellWindows` 的 CLSID `{9BA05972-F6A8-11CF-A442-00A0C90A8F39}`（它的 LocalServer 是 `rundll32.exe shell32.dll,SHCreateLocalServerRunDll`，激活返回 `0x80070005`），改用 `Type.GetTypeFromProgID("Shell.Application")`（CLSID `{13709620-C279-11CE-A49E-444553540000}`）+ 反射 `InvokeMember("ShellExecute", ...)`；`dynamic` 对 `__ComObject` 会抛 RuntimeBinderException，必须走反射 |
-| `packages/experimental/cua-windows/native/entry/WindowCapture.cs` | 截图的尺寸基准从 WGC 的 `item.Size` 改成 DWM geometry：`item.Size` 比 `DWMWA_EXTENDED_FRAME_BOUNDS` 大 16x8（125% 缩放下的边框环），`frame.ContentSize` 才等于 DWM bounds。`:84` 改成与 `geometry.Pixels` 比较；编码前若 surface 比 geometry 大，用 `encoder.BitmapTransform.Bounds` 裁掉多出的边框环，`pixelWidth/pixelHeight` 回报裁剪后的尺寸 |
+| `packages/computer-use/cua-windows/native/entry/WindowCapture.cs` | `CaptureBitmap` 里 `frame.ContentSize` 的比较基准从 `item.Size` 改成 DWM 的 `geometry.Pixels`：125% 缩放下 `item.Size` 比 `DWMWA_EXTENDED_FRAME_BOUNDS` 大 16x8（边框环），`frame.ContentSize` 才等于 DWM bounds。2026-12-18 的上游提交删除了「截图像素 != geometry 就报错」的检查，改由 Host 把 screenshot 像素按比例映射到 bounds，因此原先在编码前裁剪边框环的补丁不再保留 |
 | `packages/deliverables/workspace-changes/src/git.ts` | 新增 `headCommit()`（`git rev-parse --verify --quiet HEAD`）与 `unpushedCommits()`（`git rev-list --count @{upstream}..HEAD`）；无首次提交、无 upstream、分离 HEAD 三种情况都返回 `null`，只按退出码判断、不抛错 |
 | `packages/deliverables/workspace-changes/src/recorder.ts` | `Baseline` 记下轮首 HEAD；`start()` 里轮首快照与 `headCommit()` 并行（两者都不写 HEAD/index）；`record()` 在文件列表为空时读 HEAD 是否移动，移动则把未推送提交数写进摘要的 `unpushed`，并把「空列表 + 有未推送」也算作要发布的事件；读取失败只 warn，不影响本轮改动列表 |
 | `packages/deliverables/workspace-changes/src/types.ts` | `WorkspaceChangesSummary` 加可选 `unpushed?: number` |
 | `packages/client/ui-deliverables/src/changes.ts` | `ChangesSummary` 的 `Pick` 加 `unpushed`；`isChangesSummary` 接受可选正整数 |
 | `packages/client/ui-deliverables/src/present-open.ts` | 摘要路由的 `Response.json` 补发 `unpushed`（可选字段，未推送时才出现）；漏了它客户端永远收不到该计数 |
-| `packages/extensions/tool-cordis/src/api-catalog.ts` | 生成物（`pnpm run gen-cordis-api`）：`WorkspaceChangesSummary` 的声明补上 `unpushed?: number` |
+| `packages/extensions/cordis-host-runner/src/api-catalog.ts` | 生成物（`pnpm run gen-cordis-api`）：`WorkspaceChangesSummary` 的声明补上 `unpushed?: number` |
 | `packages/client/ui-deliverables/src/client/ChangedFiles.tsx`、`ChangedFiles.module.css` | 有未推送数时在卡片底部加一行提示；文件列表为空时整张卡片就是这一行 |
 | `packages/client/ui-deliverables/src/client/Deliverables.tsx` | 卡片渲染条件从 `files.length > 0` 放宽为 `files.length > 0 \|\| unpushed !== undefined` |
 | `packages/client/ui-deliverables/src/client/locales.ts` | 加 `changes.unpushed` 键（8 种语言） |
@@ -108,24 +107,23 @@ pnpm --filter @deepseek-ai/dsh-desktop run build
 - **共享是双向的。** 各工作区共用一个 Cookie 库，意味着在 A 项目里登录的站点在 B 项目里也带着同一份登录态（这正是用户要的效果，但它不再是隔离边界）。
 - **如果登录仍然不保留**，说明 chat 把会话放在 `sessionStorage` 或按设备指纹绑定——那要换方案，例如把菜单项改成开一个新的 DSH 会话（用的是已登录的 DSH 账号，不碰网页登录）。
 
-### CUA helper 的两处 Windows 补丁
+### CUA helper 的 Windows 补丁
 
-启用 `@deepseek-ai/dsh-cua-bundle` 后，Windows 上的 helper（`packages/experimental/cua-windows`）有两个上游 bug，不修就用不了；两处都只在原生 helper 里，TypeScript 侧没有改。
+2026-12-18 合并后，Windows 上的 helper 位于 `packages/computer-use/cua-windows`（随上游从 `packages/experimental` 迁来）。同一批上游改动把 `@deepseek-ai/dsh-cua-bundle` 退役，CUA 改为内置的 `ui-cua` 设置；profile 启动时 `migrateCuaBundle` 会把旧的 bundle 行换成 `ui-cua.enabled`。本副本的 `_mytools/build/profile-plugins.json` 已删掉旧 bundle 的登记，否则启动脚本会试图链接一个已不存在的路径。
 
-第一处是启动阶段必然失败：`SharedRuntime.Connect` 连不上共享服务时会调用 `ShellBroker.Launch`，让 Explorer 起一个脱离 Host Job 的服务。它原来直接激活 `ShellWindows` 的 CLSID，而这类本地服务器在本机（高完整性、非交互式父进程）上返回 `0x80070005`。换成 `Shell.Application` 的 ProgID 走 `ShellExecute` 即可。
+以前的两处上游 bug 现在只剩第二处还需要补丁。启动路径已由上游重写：`SharedRuntime.StartSharedService` 用带 `CreateBreakawayFromJob` 的 `CreateProcessW` 启动共享服务，`ShellBroker.cs` 被删除，原来的启动补丁不再存在。
 
-第二处是截图永远失败：helper 把 `frame.ContentSize` 与 `item.Size` 比较，但 WGC 的 item 尺寸包含窗口边框环，比 `DWMWA_EXTENDED_FRAME_BOUNDS` 大（实测 1507x1011 的窗口 `item.Size=1523x1019`）。改法见上表；诊断工具留在 `D:\AI\Tmp\2026-11-17\wgcprobe`（临时产物，不用保留）。
+截图方面：helper 把 `frame.ContentSize` 与 `item.Size` 比较，但 WGC 的 item 尺寸包含窗口边框环，比 `DWMWA_EXTENDED_FRAME_BOUNDS` 大（实测 1507x1011 的窗口 `item.Size=1523x1019`）。2026-12-18 的上游提交 `fd2effcfe65` 已删掉截图像素与 geometry 的检查（Host 现在按 screenshot 像素到 bounds 的比例做坐标映射），但 `contentSize` 与 `item.Size` 的检查仍在；本副本只保留把该检查改成对比 `geometry.Pixels` 的补丁（见上表）。诊断工具留在 `D:\AI\Tmp\2026-11-17\wgcprobe`（临时产物，不用保留）。
 
 重建（改的是原生 exe，**不用重启 DSH**，provider 每次调用都会 spawn 新的 helper）：
 
 ```powershell
-cd packages\experimental\cua-windows
-dotnet publish native\entry\CuaWindows.csproj -c Release -r win-x64 --self-contained true -o native\bin\win-x64 -p:EnableWindowsTargeting=true
+pnpm --dir packages\computer-use\cua-windows run build:native:x64
 ```
 
 publish 前先 `Get-Process dsh-cua-windows | Stop-Process -Force`，否则旧 helper 锁着 `dsh-cua-windows.dll`，MSB3026 重试十次后失败。
 
-另有一处**不是上游问题**、但同样决定 helper 能否工作：从工作区构建出来的 exe 会继承仓库根的 Low 完整性标签（DSH 的 Windows 沙箱打的），进程也就以 Low 运行，UIPI 让它读不了任何正常窗口。`_mytools\build\fix-cua-integrity.ps1` 给 `native\bin` 设显式 High 标签，`start-desktop.bat` 与 `start-dsh.bat` 每次启动都跑一遍（幂等）。换机器或重新 clone 后第一次构建 helper 之前，这个脚本要先跑过。
+另有一处**不是上游问题**、但同样决定 helper 能否工作：从工作区构建出来的 exe 会继承仓库根的 Low 完整性标签（DSH 的 Windows 沙箱打的），进程也就以 Low 运行，UIPI 让它读不了任何正常窗口。`_mytools\build\fix-cua-integrity.ps1` 给 `native\bin` 设显式 High 标签，`start-desktop.bat` 与 `start-dsh.bat` 每次启动都跑一遍（幂等；`native\bin` 不存在时会先建目录再设标签，所以第一次自动构建的 helper 也会继承 High）。换机器或重新 clone 后第一次构建 helper 之前，这个脚本要先跑过。
 
 ## 合并上游时的固定冲突
 

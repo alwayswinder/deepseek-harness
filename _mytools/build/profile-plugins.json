@@ -12,8 +12,7 @@
         "@local/dsh-temp-space": "link:_mytools/Plugins/dsh-temp-space",
         "@local/dsh-quick-dialog": "link:_mytools/Plugins/dsh-quick-dialog",
         "dsh-qq-plugin": "^1.0.5",
-        "dshmarket": "^1.73.17",
-        "@deepseek-ai/dsh-cua-bundle": "link:packages/experimental/cua-bundle"
+        "dshmarket": "^1.73.17"
       },
       "bundles": [
         "@local/dsh-appearance-plus",
@@ -24,22 +23,19 @@
         "@local/dsh-fish-tank",
         "dsh-qq-plugin",
         "@local/dsh-little-icon",
-        "dshmarket",
-        "@deepseek-ai/dsh-cua-bundle"
+        "dshmarket"
       ]
     },
     "web": {
       "packages": {
         "@local/dsh-mode-3dsmax": "link:_mytools/Mode/dsh-3dsmax",
         "@local/dsh-mode-unreal": "link:_mytools/Mode/dsh-unreal",
-        "@local/dsh-web-search-opencode": "file:_mytools/Plugins/web-search-opencode",
-        "@deepseek-ai/dsh-cua-bundle": "link:packages/experimental/cua-bundle"
+        "@local/dsh-web-search-opencode": "file:_mytools/Plugins/web-search-opencode"
       },
       "bundles": [
         "@local/dsh-mode-3dsmax",
         "@local/dsh-mode-unreal",
-        "@local/dsh-web-search-opencode",
-        "@deepseek-ai/dsh-cua-bundle"
+        "@local/dsh-web-search-opencode"
       ]
     }
   }

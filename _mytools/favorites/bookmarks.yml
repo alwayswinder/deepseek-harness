@@ -100,3 +100,14 @@ bookmarks:
     autoTags:
       - 参考
     addedAt: 2026-12-09T07:36:59.697Z
+  - id: 4a421fcf992e
+    url: https://creator.xiaohongshu.com/new/home
+    title: 小红书创作平台
+    group: 平台
+    addedAt: 2026-12-18T08:09:53.763Z
+    updatedAt: 2026-12-18T08:13:19.172Z
+  - id: 44347d7761cb
+    url: https://creator.douyin.com/creator-micro/home
+    title: 抖音创作平台
+    group: 平台
+    addedAt: 2026-12-18T08:13:08.922Z

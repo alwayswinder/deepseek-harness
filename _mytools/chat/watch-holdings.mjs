@@ -21,8 +21,9 @@ const SPECIAL = new Set(['000538', '561580', '600941', '513330', '000895', '1599
 const SELL_TARGETS = { '000538': 60.68, '561580': 1.31, '600941': 108.6, '513330': 0.345, '000895': 28.47, '159915': 2.449 }
 /** 持仓之外要盯的标的：代码、名称、东财 secid、价格小数位。 */
 const EXTRA = []
-/** 分批买入计划。tiers 为固定档位；stepPct 表示按持仓成本每跌 N% 自动生成一档。 */
+/** 分批买入关注计划。tiers 为固定档位，amount（元）可省略；stepPct 表示按持仓成本每跌 N% 自动生成一档。 */
 const BUY_PLAN = {
+  '159915': { tiers: [{ price: 2.215 }] },
 }
 /** 大盘指数：secid → 简称。 */
 const INDEXES = [
@@ -242,7 +243,8 @@ for (const [code, plan] of Object.entries(BUY_PLAN)) {
     if (gapPct > 1) continue
     const pnl = row.cost > 0 ? ` 浮盈 ${((row.price / row.cost - 1) * 100).toFixed(1)}%` : ''
     const gapText = gapPct <= 0 ? '已到' : `差${gapPct.toFixed(1)}%`
-    lines.push(`关注 ${row.name} ${row.price} ${sign(row.chgPct)}%${pnl} 买${tier.price} ${gapText} 可补${tier.amount / 10000}万`)
+    const amountText = Number.isFinite(tier.amount) && tier.amount > 0 ? ` 可补${tier.amount / 10000}万` : ''
+    lines.push(`关注 ${row.name} ${row.price} ${sign(row.chgPct)}%${pnl} 买${tier.price} ${gapText}${amountText}`)
   }
 }
 

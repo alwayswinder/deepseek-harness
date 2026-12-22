@@ -166,7 +166,8 @@ if (Object.keys(BUY_PLAN).length) {
   if (buys.length) {
     for (const b of buys) {
       const gapText = b.gap <= 0 ? '已到' : `差${b.gap.toFixed(1)}%`
-      lines.push(`${b.name} ${b.tier} ${priceLabel(b.quote)} ${gapText} 补${b.amount / 10000}万`)
+      const amountText = Number.isFinite(b.amount) && b.amount > 0 ? ` 补${b.amount / 10000}万` : ''
+      lines.push(`${b.name} ${b.tier} ${priceLabel(b.quote)} ${gapText}${amountText}`)
     }
   } else lines.push('暂无有效行情')
 }

@@ -111,3 +111,11 @@ bookmarks:
     title: 抖音创作平台
     group: 平台
     addedAt: 2026-12-18T08:13:08.922Z
+  - id: 3cc5709962f6
+    url: https://dota2midway.site/#/hero/shredder
+    title: Dota2迷乱奇境wike
+    group: 游戏
+    autoTags:
+      - Dota2
+    addedAt: 2026-12-22T09:55:24.156Z
+    updatedAt: 2026-12-22T09:56:06.351Z

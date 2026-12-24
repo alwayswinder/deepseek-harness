@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 早盘前提醒：昨晚美股收盘 + 当前买卖挂单距离。
+// 隔夜挂单提醒：美股当时行情 + 买卖挂单距离（按最近收盘价）。
 // 挂单配置复用 watch-holdings.mjs 的 SELL_TARGETS / BUY_PLAN。
 
 import fs from 'node:fs'
@@ -35,8 +35,15 @@ function quotePrice(d, code) {
   return null
 }
 
+const beijingTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date())
+const [beijingHour, beijingMinute] = beijingTime.split(':').map(Number)
+const beijingMinutes = beijingHour * 60 + beijingMinute
+const inTrading = (beijingMinutes >= 9 * 60 + 15 && beijingMinutes <= 11 * 60 + 30) || (beijingMinutes >= 13 * 60 && beijingMinutes <= 15 * 60)
+
 function priceLabel(quote) {
-  return quote.source === 'prevClose' ? `参考昨收${quote.price}` : `现${quote.price}`
+  if (quote.source === 'prevClose') return `参考昨收${quote.price}`
+  if (inTrading) return `现${quote.price}`
+  return beijingMinutes < 9 * 60 + 15 ? `昨收${quote.price}` : `收盘${quote.price}`
 }
 
 const codes = [...new Set([...Object.keys(SELL_TARGETS), ...Object.keys(BUY_PLAN)])]
@@ -128,8 +135,8 @@ const us = [['DJIA', '道指'], ['NDX', '纳指'], ['SPX', '标普']]
   .filter(Boolean)
 
 const date = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
-const lines = [`${date.slice(5).replace('-', '/')} 早盘提醒`, '']
-lines.push(`美股（昨晚收盘）${us.length ? us.join(' ') : '无数据'}`)
+const lines = [`${date.slice(5).replace('-', '/')} 隔夜挂单提醒`, '']
+lines.push(`美股（当时行情）${us.length ? us.join(' ') : '无数据'}`)
 lines.push('')
 
 const sells = []

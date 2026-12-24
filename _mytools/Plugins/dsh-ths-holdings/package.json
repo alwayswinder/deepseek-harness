@@ -41,7 +41,7 @@
     "node": "^22.19.0 || >=24.0.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-credentials": "^0.2.0-rc.1 || ^0.3.0-alpha.1",
+    "@deepseek-ai/dsh-credentials": "^0.2.0-rc.1 || ^0.3.0-alpha.1 || ^0.4.0-alpha.1",
     "@deepseek-ai/schemastery": "~3.18.4"
   },
   "peerDependenciesMeta": {

@@ -16,13 +16,16 @@ const SUMMARY = process.argv.includes('--summary')
 const FORCE = process.argv.includes('--force')
 
 /** 需要单独点名关注的标的（代码）。 */
-const SPECIAL = new Set(['000538', '561580', '600941', '513330', '000895', '159915'])
+const SPECIAL = new Set(['000538', '561580', '600941', '513330', '000895', '159915', '513530', '601318', '512890', '515180'])
 /** 已挂或准备挂的卖单目标价：代码 → 价格。关注行显示距成交的差距。 */
-const SELL_TARGETS = { '000538': 60.68, '561580': 1.31, '600941': 108.6, '513330': 0.345, '000895': 28.47, '159915': 2.44 }
+const SELL_TARGETS = { '000538': 60.68, '561580': 1.323, '600941': 108.6, '513330': 0.345, '000895': 28.47, '159915': 2.449, '513530': 1.58, '601318': 55.9, '512890': 1.263, '515180': 1.467 }
 /** 持仓之外要盯的标的：代码、名称、东财 secid、价格小数位。 */
 const EXTRA = []
-/** 分批买入计划。tiers 为固定档位；stepPct 表示按持仓成本每跌 N% 自动生成一档。 */
+/** 分批买入关注计划。tiers 为固定档位，amount（元）可省略；stepPct 表示按持仓成本每跌 N% 自动生成一档。 */
 const BUY_PLAN = {
+  '600019': { tiers: [{ price: 5.82 }] },
+  '159915': { tiers: [{ price: 2.215 }] },
+  '561580': { tiers: [{ price: 1.27 }] },
 }
 /** 大盘指数：secid → 简称。 */
 const INDEXES = [
@@ -31,6 +34,8 @@ const INDEXES = [
   ['0.399006', '创业板'],
 ]
 const TOP_N = 4
+/** 买卖关注进入「关注」行的最大价差（%）。 */
+const WATCH_GAP_PCT = 2
 
 const dshHome = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
 
@@ -225,7 +230,7 @@ const watch = rows
       gapPct: Number.isFinite(target) ? (target / r.price - 1) * 100 : null,
     }
   })
-  .filter((w) => w.gapPct !== null && w.gapPct <= 1)
+  .filter((w) => w.gapPct !== null && w.gapPct <= WATCH_GAP_PCT)
 for (const w of watch) {
   const r = w.r
   const pnl = r.cost > 0 ? ` 浮盈 ${((r.price / r.cost - 1) * 100).toFixed(1)}%` : ''
@@ -233,16 +238,17 @@ for (const w of watch) {
   lines.push(`关注 ${r.name} ${r.price} ${sign(r.chgPct)}%${pnl} 卖${w.target} ${gapText}`)
 }
 
-// 买点也进“关注”：距任一触发价 1% 以内的档位每轮都显示，不做一次性隐藏。
+// 买点也进“关注”：距任一触发价 WATCH_GAP_PCT 以内的档位每轮都显示，不做一次性隐藏。
 for (const [code, plan] of Object.entries(BUY_PLAN)) {
   const row = rows.find((r) => r.code === code)
   if (!row) continue
   for (const tier of buyTiers(row, plan)) {
     const gapPct = (row.price / tier.price - 1) * 100
-    if (gapPct > 1) continue
+    if (gapPct > WATCH_GAP_PCT) continue
     const pnl = row.cost > 0 ? ` 浮盈 ${((row.price / row.cost - 1) * 100).toFixed(1)}%` : ''
     const gapText = gapPct <= 0 ? '已到' : `差${gapPct.toFixed(1)}%`
-    lines.push(`关注 ${row.name} ${row.price} ${sign(row.chgPct)}%${pnl} 买${tier.price} ${gapText} 可补${tier.amount / 10000}万`)
+    const amountText = Number.isFinite(tier.amount) && tier.amount > 0 ? ` 可补${tier.amount / 10000}万` : ''
+    lines.push(`关注 ${row.name} ${row.price} ${sign(row.chgPct)}%${pnl} 买${tier.price} ${gapText}${amountText}`)
   }
 }
 

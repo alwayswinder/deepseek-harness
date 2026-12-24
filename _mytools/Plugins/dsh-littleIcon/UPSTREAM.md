@@ -26,7 +26,7 @@
 | `packages/deliverables/workspace-changes/src/types.ts` | `WorkspaceChangesSummary` 加可选 `unpushed?: number` |
 | `packages/client/ui-deliverables/src/changes.ts` | `ChangesSummary` 的 `Pick` 加 `unpushed`；`isChangesSummary` 接受可选正整数 |
 | `packages/client/ui-deliverables/src/present-open.ts` | 摘要路由的 `Response.json` 补发 `unpushed`（可选字段，未推送时才出现）；漏了它客户端永远收不到该计数 |
-| `packages/extensions/tool-cordis/src/api-catalog.ts` | 生成物（`pnpm run gen-cordis-api`）：`WorkspaceChangesSummary` 的声明补上 `unpushed?: number` |
+| `packages/extensions/cordis-host-runner/src/api-catalog.ts` | 生成物（`pnpm run gen-cordis-api`）：`WorkspaceChangesSummary` 的声明补上 `unpushed?: number`。0.4.0-alpha.1 起生成物从 `tool-cordis` 迁到这里 |
 | `packages/client/ui-deliverables/src/client/ChangedFiles.tsx`、`ChangedFiles.module.css` | 有未推送数时在卡片底部加一行提示；文件列表为空时整张卡片就是这一行 |
 | `packages/client/ui-deliverables/src/client/Deliverables.tsx` | 卡片渲染条件从 `files.length > 0` 放宽为 `files.length > 0 \|\| unpushed !== undefined` |
 | `packages/client/ui-deliverables/src/client/locales.ts` | 加 `changes.unpushed` 键（8 种语言） |
@@ -218,3 +218,18 @@ pnpm exec vitest run packages/client/ui-workspace
 ```
 
 生效要重启 DSH：host 启动时把每个插件的 client bundle 与 revision 记在内存里，浏览器刷新不会重新读盘。重启后侧栏切到「分组方式 → 单列表」，每行标题下应出现工作区名，行高约 44px；切回「按工作区」时行高仍是 32px。
+
+## 合并上游时的冲突记录（2026-12-24，0.3.0-rc.4 → 0.4.0-alpha.1）
+
+合并 `deepseek-ai/master` `e018ed8b99` 撞了五处，均已手工解决：
+
+- `packages/deliverables/workspace-changes/src/recorder.ts`：上游把轮末快照提取成 `this.snapshot()`，Git filters 不可用时返回 `null` 并降级为只记录 file-tool 编辑；`record()` 的 `before/after` 改名。合并后的 `start()` 并行读 `this.snapshot()` 和 `headCommit()`，只在 `tree !== null` 时写入 `{ ...repository, tree, head }`；轮末 `unpushed(baseline, signal)` 用降级后的 `baseline`，只在 `sorted.length === 0` 时调用。
+- `packages/client/ui-workspace/src/client/locales.ts`、`packages/client/ui-deliverables/src/client/locales.ts`：上游重写了俄语（`ru`）译文，冲突块与本地的 `menu.hideInFlatList`/`menu.showInFlatList`/`viewOptions.showFlatHidden`/`empty.flatHidden`/`empty.showFlatHidden`、`changes.unpushed` 相邻。取上游新译文并保留本地键。
+- `packages/client/ui-workspace/README.i18n.yaml`：摘要哈希冲突；先确认合并后的 `README.md`/`README.zh.md` 仍含本地的单列表工作区名与隐藏会话段落，再 `git checkout --theirs` 后跑 `pnpm exec tsx scripts/verify-translation-pairing.ts --write packages/client/ui-workspace/README.i18n.yaml` 重算。
+- `.gitignore`：上游在末尾新增 `/review-*.html`，紧邻本地追加的持仓档案忽略行；两条都保留。
+
+### 0.4.0-alpha.1 的插件兼容处理（2026-12-24）
+
+`@deepseek-ai/dsh-client-ui-sidechat`、`@deepseek-ai/dsh-feishu` 由 `0.3.0-rc.1` 升到 `0.4.0-alpha.1`，`dshmarket` 由 `1.88.7` 升到 `1.88.10`（其 `@deepseek-ai/dsh-settings` peer 才含 `^0.4.0-alpha.1`）；`_mytools/Plugins/dsh-ths-holdings/package.json` 的 `@deepseek-ai/dsh-credentials` peer 追加 `|| ^0.4.0-alpha.1`。其余 profile 插件（含全部 `@local/*`、`dsh-qq-plugin`、`ds-harness-remote@0.6.11`）实测已兼容。升级在 `$DSH_HOME\profiles\desktop` 内用 `pnpm add` 完成，profile 文件不进仓库。
+
+0.4 起 `workspace` 与 `schedule` 存储域会迁到 v3，旧版本不能读回；首次启动前已备份到 `$DSH_HOME\build\backup-20261224-upstream-merge\`（含 profile 的 package.json 与锁文件）。

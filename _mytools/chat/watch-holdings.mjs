@@ -23,7 +23,6 @@ const SELL_TARGETS = { '000538': 60.68, '561580': 1.31, '600941': 108.6, '513330
 const EXTRA = []
 /** 分批买入关注计划。tiers 为固定档位，amount（元）可省略；stepPct 表示按持仓成本每跌 N% 自动生成一档。 */
 const BUY_PLAN = {
-  '600019': { tiers: [{ price: 5.87 }] },
   '159915': { tiers: [{ price: 2.215 }] },
   '561580': { tiers: [{ price: 1.27 }] },
 }

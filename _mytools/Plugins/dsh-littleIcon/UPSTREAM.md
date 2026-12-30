@@ -20,7 +20,7 @@
 | `apps/desktop/tests/preload-app.spec.ts` | 新增 1 条断言：`dshDesktop.window.setFullscreen(true)` 恰好以 `windowSetFullscreen, true` 调一次 IPC，并回传主进程的答案 |
 | `apps/desktop/README.md`、`apps/desktop/README.zh.md` | preload 暴露面那一段补一句 `dshDesktop.window.setFullscreen(boolean)` 的用途；改完用 `pnpm exec tsx scripts/verify-translation-pairing.ts --write apps/desktop/README.md` 重新记录摘要 |
 | ~~`packages/computer-use/cua-windows/native/entry/ShellBroker.cs`~~ | **2026-12-14 随上游退休，不再需要**：上游 0.3.0 删掉 `ShellBroker`，改用新增的 `ShellLaunch.cs`（`ShellExecuteExW`）启动应用，不再经过 COM 激活，本补丁针对的根因（`ShellWindows` 的 LocalServer 激活返回 `0x80070005`）不复存在。合并到 0.3.0 时直接 `git rm` 该文件、采用上游 `ShellLaunch.cs`；如果日后上游又改回 COM 方案，再按下面这行恢复 |
-| `packages/computer-use/cua-windows/native/entry/WindowCapture.cs` | 截图的尺寸基准从 WGC 的 `item.Size` 改成 DWM geometry：`item.Size` 比 `DWMWA_EXTENDED_FRAME_BOUNDS` 大 16x8（125% 缩放下的边框环），`frame.ContentSize` 才等于 DWM bounds。`:84` 改成与 `geometry.Pixels` 比较；编码前若 surface 比 geometry 大，用 `encoder.BitmapTransform.Bounds` 裁掉多出的边框环，`pixelWidth/pixelHeight` 回报裁剪后的尺寸 |
+| ~~`packages/computer-use/cua-windows/native/entry/WindowCapture.cs`~~ | **2026-12-30 随上游退休，不再需要**：上游 0.4.1-alpha.1 以 `frame.ContentSize` 记录捕获内容 bounds，编码前 `encoder.BitmapTransform.Bounds = capture.Bounds`，回报裁剪后的 `pixelWidth/pixelHeight`（提交 d941089c0ca、aa02bed3826、f86461f7e6a），README 写明 PNG 排除不可见缩放边框的填充且回报尺寸与 PNG 一致；合并时直接采用上游 `WindowCapture.cs`。旧做法：截图的尺寸基准从 WGC 的 `item.Size` 改成 DWM geometry：`item.Size` 比 `DWMWA_EXTENDED_FRAME_BOUNDS` 大 16x8（125% 缩放下的边框环），`frame.ContentSize` 才等于 DWM bounds。`:84` 改成与 `geometry.Pixels` 比较；编码前若 surface 比 geometry 大，用 `encoder.BitmapTransform.Bounds` 裁掉多出的边框环，`pixelWidth/pixelHeight` 回报裁剪后的尺寸 |
 | `packages/deliverables/workspace-changes/src/git.ts` | 新增 `headCommit()`（`git rev-parse --verify --quiet HEAD`）与 `unpushedCommits()`（`git rev-list --count @{upstream}..HEAD`）；无首次提交、无 upstream、分离 HEAD 三种情况都返回 `null`，只按退出码判断、不抛错 |
 | `packages/deliverables/workspace-changes/src/recorder.ts` | `Baseline` 记下轮首 HEAD；`start()` 里轮首快照与 `headCommit()` 并行（两者都不写 HEAD/index）；`record()` 在文件列表为空时读 HEAD 是否移动，移动则把未推送提交数写进摘要的 `unpushed`，并把「空列表 + 有未推送」也算作要发布的事件；读取失败只 warn，不影响本轮改动列表 |
 | `packages/deliverables/workspace-changes/src/types.ts` | `WorkspaceChangesSummary` 加可选 `unpushed?: number` |
@@ -124,7 +124,7 @@ pnpm --filter @deepseek-ai/dsh-desktop run build
 
 ### CUA helper 的两处 Windows 补丁
 
-启用内置自动电脑操作后，Windows 上的 helper（`packages/computer-use/cua-windows`）有两个上游 bug，不修就用不了；两处都只在原生 helper 里，TypeScript 侧没有改。2026-12-16 上游把 CUA 迁入 `packages/computer-use/`、退休 `@deepseek-ai/dsh-cua-bundle` 并改由内置 `ui-cua` 开关接管；`ShellBroker` 已随 0.3.0 删除，只剩第二处截图补丁。
+启用内置自动电脑操作后，Windows 上的 helper（`packages/computer-use/cua-windows`）有两个上游 bug，不修就用不了；两处都只在原生 helper 里，TypeScript 侧没有改。2026-12-16 上游把 CUA 迁入 `packages/computer-use/`、退休 `@deepseek-ai/dsh-cua-bundle` 并改由内置 `ui-cua` 开关接管；`ShellBroker` 已随 0.3.0 删除。第二处截图补丁也在 2026-12-30 合并 0.4.1-alpha.1 时随上游自己的 capture 修复退休，现在两处都不需要本地补丁；下面保留旧记录备查。
 
 第一处是启动阶段必然失败：`SharedRuntime.Connect` 连不上共享服务时会调用 `ShellBroker.Launch`，让 Explorer 起一个脱离 Host Job 的服务。它原来直接激活 `ShellWindows` 的 CLSID，而这类本地服务器在本机（高完整性、非交互式父进程）上返回 `0x80070005`。换成 `Shell.Application` 的 ProgID 走 `ShellExecute` 即可。
 
@@ -233,3 +233,20 @@ pnpm exec vitest run packages/client/ui-workspace
 `@deepseek-ai/dsh-client-ui-sidechat`、`@deepseek-ai/dsh-feishu` 由 `0.3.0-rc.1` 升到 `0.4.0-alpha.1`，`dshmarket` 由 `1.88.7` 升到 `1.88.10`（其 `@deepseek-ai/dsh-settings` peer 才含 `^0.4.0-alpha.1`）；`_mytools/Plugins/dsh-ths-holdings/package.json` 的 `@deepseek-ai/dsh-credentials` peer 追加 `|| ^0.4.0-alpha.1`。其余 profile 插件（含全部 `@local/*`、`dsh-qq-plugin`、`ds-harness-remote@0.6.11`）实测已兼容。升级在 `$DSH_HOME\profiles\desktop` 内用 `pnpm add` 完成，profile 文件不进仓库。
 
 0.4 起 `workspace` 与 `schedule` 存储域会迁到 v3，旧版本不能读回；首次启动前已备份到 `$DSH_HOME\build\backup-20261224-upstream-merge\`（含 profile 的 package.json 与锁文件）。
+
+## 合并上游时的冲突记录（2026-12-30，0.4.0-alpha.1 → 0.4.1-alpha.1）
+
+合并 `deepseek-ai/master` `c66d0951286`（从 12-23 的 `e018ed8b99` 起 637 个提交）时 8 个文件冲突，均已解决：
+
+- `apps/desktop/README.i18n.yaml`、`docs/development.i18n.yaml`、`packages/client/ui-workspace/README.i18n.yaml`：摘要哈希冲突。先确认合并后的 `README.md`/`README.zh.md`、`docs/development.md`/`zh.md` 仍含本地补丁句子（`setFullscreen`、`.cache/tmp`、单列表工作区名与隐藏会话段落），再取 theirs 后跑 `pnpm exec tsx scripts/verify-translation-pairing.ts --write` 重算三段。
+- `packages/client/ui-deliverables/src/client/ChangedFiles.tsx`：上游在卡片根节点加 `data-turn-card`；本地加 `listed && header`（空文件列表不渲染 header，只留 unpushed 提示）。两者都保留：`data-changed-files data-turn-card` 且 `singleFile === undefined ? listed && header : <>`。`Deliverables.tsx`、`ChangedFiles.module.css`、`locales.ts` 等其余 unpushed 改动自动合并成功。
+- `packages/client/ui-workspace/src/client/rows/Rows.tsx`：上游把 `SearchResultItem` 及其 JSDoc、实现移到新文件 `rows/SearchResultItem.tsx`（并导出 `RowTranslate`、`sessionStatuses`、`SessionStatusDots`、`SessionHoverContent` 供新文件使用），同时保留本地对 `SessionNodeItem` 的改动：JSDoc 去掉 32px 限定并加入单列表 44px 与标题下工作区名说明、`.sessionText` 包裹标题与 `.workspace` 第二行。解冲突时删除 Rows.tsx 里旧的整个 SearchResultItem 块（采用上游迁移），保留本地 SessionNodeItem JSDoc。
+- `packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx`：上游把原来的三元链重构成先判断 `normalizedQuery !== ''`（SearchResults）、再判断 `groupBy === 'flat'`（FlatList）否则 SessionTree，并改了隐藏的逻辑；本地给 FlatList 新增 `hiddenSessionIds`、`hiddenCount`、`onRestoreHidden`、`workspaces` 四个 props 与 FlatList 定义/deriveFlat 调用。采用上游新分支结构，在唯一的 FlatList 调用处补回这四个 props（`flatHiddenSessionIds`、`flatHiddenCount`、`actions.clearFlatHidden`、`orderedWorkspaces`）；`hiddenSessionIds` 等定义和 `ViewOptionsMenu`/`EmptySessions` 的自动合并结果都已核对。
+- `packages/client/ui-workspace/tests/session-menu-actions.client.spec.ts`：上游把 `ctx.plugin` 改为 `ctx.use`，本地 bench 的 actions 增加了 `flatList: { view, setHidden }`；采用 `ctx.use` 并保留 flatList 字段与本地新增的 3 条隐藏菜单测试。
+- `packages/computer-use/cua-windows/native/entry/WindowCapture.cs`：采用上游新实现，本地截图补丁退休（见上表）。`WindowGeometry` 的 `Pixels`/`Dpi` 校验与窗口改变检测仍在。
+
+合并后验证：`pnpm run typecheck` 5/5 门通过；`ui-workspace`、`ui-deliverables`、`workspace-changes` 与 `apps/desktop` 的 `browser-guests`/`preload-app` 共 42 个测试文件、1,018 个用例通过（`workspace-changes` 需 `--testTimeout=120000`：这台机器上 git 子进程慢，默认 5s 超时会误报，放宽后全过）。非 `_mytools` 的 58 个本地补丁文件仍在，唯一去掉的是已退休的 `WindowCapture.cs`。
+
+### 0.4.1-alpha.1 的插件兼容处理（2026-12-30）
+
+按运行时规则（`semver.satisfies(version, range, { includePrerelease: true })`，`engines.dsh` 优先，否则检查所有 `@deepseek-ai/dsh*` peer）检查 `$DSH_HOME\profiles\desktop` 的 14 个依赖：`@deepseek-ai/dsh-client-ui-sidechat@0.4.0-alpha.1` 与 `@deepseek-ai/dsh-feishu@0.4.0-alpha.1` 的 peer 精确锁定 `0.4.0-alpha.1`，会被新运行时拒绝；已在 profile 内用 `pnpm add @deepseek-ai/dsh-feishu@0.4.1-alpha.1 @deepseek-ai/dsh-client-ui-sidechat@0.4.1-alpha.1` 升到 alpha tag 的 `0.4.1-alpha.1`，之后 14 个全部通过。其余通过的有 `dshmarket@1.89.1`、`ds-harness-remote@0.6.13`、`dsh-qq-plugin@1.0.6`、`dsh-ths-holdings@0.2.0` 与全部 `@local/*`。升级前的 profile `package.json`/`pnpm-lock.yaml` 备份在 `$DSH_HOME\build\backup-20261230-upstream-merge\`（`pnpm add` 还按 pnpm 的提示往 profile 的 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 加了几个 0.4.1-alpha.1 包名）。

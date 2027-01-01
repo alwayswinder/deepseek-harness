@@ -5,6 +5,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isTradingDay } from './market-calendar.mjs'
+
+// 休市日（含节假日）不发隔夜挂单提醒。
+if (!isTradingDay()) process.exit(0)
 
 const dir = path.dirname(fileURLToPath(import.meta.url))
 const src = fs.readFileSync(path.join(dir, 'watch-holdings.mjs'), 'utf8')

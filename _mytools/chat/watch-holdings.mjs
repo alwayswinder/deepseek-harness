@@ -11,9 +11,13 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { isTradingDay } from './market-calendar.mjs'
 
 const SUMMARY = process.argv.includes('--summary')
 const FORCE = process.argv.includes('--force')
+
+// 周末和节假日休市日不输出；定时任务只按周一到周五触发，需在这里排除休市日。
+if (!isTradingDay()) process.exit(0)
 
 /** 需要单独点名关注的标的（代码）。 */
 const SPECIAL = new Set(['000538', '600941', '513330', '000895', '159915', '513530', '515180'])
